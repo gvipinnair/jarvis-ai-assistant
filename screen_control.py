@@ -7,6 +7,7 @@ import subprocess
 import time
 
 import mss
+from mss.tools import to_png
 import pyautogui
 
 
@@ -40,7 +41,7 @@ def capture_screen() -> bytes:
     with mss.mss() as capture:
         monitor = capture.monitors[1]
         shot = capture.grab(monitor)
-        return mss.tools.to_png(shot.rgb, shot.size)
+        return to_png(shot.rgb, shot.size)
 
 
 def execute_action(action: dict) -> str:
