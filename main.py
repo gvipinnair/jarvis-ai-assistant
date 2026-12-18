@@ -208,7 +208,7 @@ class JarvisWindow(QMainWindow):
         self.reactor = Reactor()
         root.addWidget(self.reactor, 1)
 
-        self.message = QLabel('Hello, Boss. Say "Jarvis" when you are ready.')
+        self.message = QLabel('Hello, Boss. Say "Hey Jarvis" whenever you want to talk.')
         self.message.setObjectName("message")
         self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.message.setWordWrap(True)
@@ -320,7 +320,7 @@ class JarvisWindow(QMainWindow):
         
     def on_sleep(self):
         self._set_status("SLEEP MODE")
-        self.message.setText('I am resting. Say "Jarvis" to wake me.')
+        self.message.setText('I am resting. Say "Hey Jarvis" whenever you need me.')
 
     def show_error(self, message):
         self._set_status("VOICE ERROR")
