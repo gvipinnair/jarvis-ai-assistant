@@ -100,7 +100,32 @@ class VoiceWorker(QObject):
             self.error.emit(f"TTS initialization error: {exc}")
             return None, None
 
-    def _speak_pending(self, speaker):
+    def _discard_tts_audio(self, source):
+        """Drop audio buffered by the microphone while Windows SAPI was speaking."""
+        if source is None or source.stream is None:
+            return
+        try:
+            # At 16 kHz, six 1024-frame reads discard roughly 0.38 seconds.
+            for _ in range(6):
+                if self._stop_event.is_set():
+                    break
+                source.stream.read(1024)
+        except Exception:
+            # Some audio backends do not expose a readable blocking stream.
+            pass
+
+    def _speak_text(self, speaker, text, source=None):
+        if speaker is None or not text:
+            return
+        try:
+            self.status_changed.emit("JARVIS SPEAKING")
+            # Keep capture paused during playback, then flush buffered speaker audio.
+            speaker.Speak(str(text), 0)
+            self._discard_tts_audio(source)
+        except Exception as exc:
+            self.error.emit(f"Speech error: {exc}")
+
+    def _speak_pending(self, speaker, source=None):
         if speaker is None:
             return
 
@@ -109,16 +134,10 @@ class VoiceWorker(QObject):
                 text = self.tts_queue.get_nowait()
             except queue.Empty:
                 break
-
-            try:
-                self.status_changed.emit("JARVIS SPEAKING")
-                # Synchronous playback avoids transcribing JARVIS's own voice.
-                speaker.Speak(str(text), 0)
-            except Exception as exc:
-                self.error.emit(f"Speech error: {exc}")
+            self._speak_text(speaker, text, source)
 
         if not self._stop_event.is_set():
-            self.status_changed.emit("ONLINE")
+            self.status_changed.emit("LISTENING" if self.listening else 'STANDBY · SAY "HEY JARVIS"')
 
     def run(self):
         self.running = True
@@ -147,11 +166,11 @@ class VoiceWorker(QObject):
             ) as source:
                 self.status_changed.emit("CALIBRATING MICROPHONE")
                 recognizer.adjust_for_ambient_noise(source, duration=1)
-                self.status_changed.emit('STANDBY · SAY "JARVIS"')
+                self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
                 last_activity = time.monotonic()
 
                 while self.running and not self._stop_event.is_set():
-                    self._speak_pending(speaker)
+                    self._speak_pending(speaker, source)
                     if self._stop_event.is_set():
                         break
 
@@ -161,7 +180,7 @@ class VoiceWorker(QObject):
                     ):
                         self.listening = False
                         self.went_to_sleep.emit()
-                        self.status_changed.emit('SLEEP MODE · SAY "JARVIS"')
+                        self.status_changed.emit('SLEEP MODE · SAY "HEY JARVIS"')
                         continue
 
                     try:
@@ -185,11 +204,7 @@ class VoiceWorker(QObject):
                             last_activity = time.monotonic()
                             self.woke_up.emit()
                             self.status_changed.emit("ONLINE")
-                            if speaker is not None:
-                                try:
-                                    speaker.Speak("Yes Boss, I am listening.", 0)
-                                except Exception as exc:
-                                    self.error.emit(f"Wake speech error: {exc}")
+                            self._speak_text(speaker, "Yes Boss, I'm listening.", source)
 
                             command = self._remove_wake_word(text)
                             if command:
