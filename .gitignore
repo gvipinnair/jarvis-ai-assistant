@@ -1,11 +1,10 @@
 .venv/
+.venv312/
 __pycache__/
 *.py[cod]
 .env
 !.env.example
 .pytest_cache/
-
-.env
-.venv/
-.venv312/
-__pycache__/
+.pyright/
+.mypy_cache/
+*.log
