@@ -5,3 +5,5 @@ faster-whisper>=1.1,<2
 google-genai>=1.0,<2
 python-dotenv>=1.0,<2
 pywin32>=306; sys_platform == "win32"
+mss>=10,<11
+pyautogui>=0.9.54,<1
