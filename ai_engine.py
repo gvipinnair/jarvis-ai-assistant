@@ -24,6 +24,7 @@ class GeminiWorker(QObject):
         self.model_name = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip()
         self.client = None
         self.history = []
+        self.pending_questions = []
         self._stopping = threading.Event()
 
     @Slot()
@@ -39,6 +40,12 @@ class GeminiWorker(QObject):
                 http_options=types.HttpOptions(timeout=30000),
             )
             self.status_changed.emit(f"JARVIS AI ONLINE · {self.model_name}")
+            pending = self.pending_questions[:]
+            self.pending_questions.clear()
+            for question in pending:
+                if self._stopping.is_set():
+                    break
+                self.submit(question)
         except Exception as exc:
             self.error.emit(f"Gemini initialization failed: {exc}")
 
@@ -52,9 +59,9 @@ class GeminiWorker(QObject):
             return
 
         if self.client is None:
-            self.error.emit(
-                "Gemini is not connected. Check GEMINI_API_KEY in your .env file."
-            )
+            # The listener may wake before Gemini finishes initializing.
+            self.pending_questions.append(question)
+            self.status_changed.emit("WAITING FOR GEMINI")
             return
 
         try:
@@ -79,15 +86,26 @@ class GeminiWorker(QObject):
                 contents=contents,
                 config=types.GenerateContentConfig(
                     system_instruction=(
-                        "You are JARVIS, a capable, warm, concise desktop AI assistant. "
-                        "Address the user as Boss when it feels natural. "
+                        "You are JARVIS, the user's personal desktop companion. "
+                        "Speak like a thoughtful, emotionally aware human conversation "
+                        "partner: warm, relaxed, attentive, and naturally expressive, "
+                        "never like a command-line tool or scripted chatbot. "
+                        "Understand the meaning and intent behind each message. Use "
+                        "the conversation history to resolve follow-up questions such "
+                        "as 'what about its population?' without asking the user to "
+                        "repeat the subject. Remember relevant details from earlier "
+                        "turns in this conversation and respond consistently. "
+                        "Sometimes acknowledge feelings or make a light, appropriate "
+                        "joke, but do not force humour or pretend to have human feelings "
+                        "or experiences. Ask a short clarifying question only when "
+                        "needed. Do not end every answer with a follow-up question. "
+                        "Address the user as Boss occasionally, not in every sentence. "
                         "Reply in the same language the user speaks: English, Tamil, "
-                        "or Malayalam. For Tamil and Malayalam, use the correct native "
-                        "script unless the user speaks in transliteration. "
-                        "Keep spoken answers natural and avoid markdown tables or "
-                        "long lists unless the user asks for detail. Never claim to "
-                        "have performed a computer action unless a connected tool "
-                        "actually confirms it."
+                        "or Malayalam. For Tamil and Malayalam, use native script "
+                        "unless the user uses transliteration. Keep voice answers "
+                        "concise, natural, and easy to say aloud; avoid markdown, "
+                        "tables, and long lists unless requested. Never claim to have "
+                        "performed a computer action unless a connected tool confirms it."
                     ),
                     temperature=0.35,
                     max_output_tokens=450,
@@ -107,7 +125,7 @@ class GeminiWorker(QObject):
                     {"role": "model", "text": answer},
                 ]
             )
-            self.history = self.history[-12:]
+            self.history = self.history[-20:]
             self.response_ready.emit(answer)
             self.status_changed.emit("READY")
         except Exception as exc:
