@@ -14,7 +14,7 @@ voice interface and the floating Arc Reactor as its desktop presence.
 3. **Planner and policy** — a central risk policy separates read-only, routine,
    confirmation-required, and blocked actions. Unknown tools default to blocked.
 4. **Action adapters** — isolated integrations for Windows desktop, browser, Git,
-   Gmail, WhatsApp, and project maintenance. Adapters report verified outcomes;
+   read-only Gmail, and project maintenance. Adapters report verified outcomes;
    the model must never claim success without a successful result.
 5. **Tasks and reminders** — local durable reminders with timezone-aware due times.
 6. **Proactive loop** — due reminders and follow-ups are surfaced while JARVIS is
