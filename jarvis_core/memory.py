@@ -18,6 +18,27 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def _contains_secret(value: str) -> bool:
+    patterns = (
+        r"(?i)\b(password|passcode|pin|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token)\b",
+        r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{20,})\b",
+    )
+    return any(re.search(pattern, value) for pattern in patterns)
+
+
+def _redact_sensitive(value: str) -> str:
+    value = re.sub(
+        r"(?i)\b(password|passcode|pin|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token)\b\s*(?:is|:|=)?\s*[^\s,;]+",
+        r"\1 [redacted]",
+        value,
+    )
+    return re.sub(
+        r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{20,}|sk-[A-Za-z0-9_-]{20,})\b",
+        "[redacted credential]",
+        value,
+    )
+
+
 class MemoryStore:
     """SQLite-backed local memory. Nothing is uploaded by this class."""
 
@@ -57,6 +78,8 @@ class MemoryStore:
         tags = " ".join(str(tags).split()).strip()[:300]
         if not content or len(content) > 2000:
             raise ValueError("Memory must contain between 1 and 2,000 characters.")
+        if _contains_secret(content):
+            raise ValueError("Credentials and secrets cannot be saved in JARVIS memory.")
         with self._lock:
             cur = self._db.execute(
                 "INSERT OR IGNORE INTO memories(created_at, category, content, tags) VALUES(?,?,?,?)",
@@ -93,6 +116,7 @@ class MemoryStore:
         content = str(content).strip()
         if role not in {"user", "assistant"} or not content:
             return
+        content = _redact_sensitive(content)
         if len(content) > 12000:
             content = content[:12000]
         with self._lock:
