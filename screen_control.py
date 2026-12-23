@@ -6,6 +6,7 @@ The realtime voice worker invokes this module only through visible, per-action a
 """
 from __future__ import annotations
 
+import time
 from typing import Callable, Iterable
 
 
@@ -89,6 +90,7 @@ class ScreenController:
         try:
             pyperclip.copy(text)
             pyautogui.hotkey("ctrl", "v")
+            time.sleep(0.25)
         finally:
             if previous_clipboard is not None:
                 try:
