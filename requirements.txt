@@ -7,5 +7,6 @@ python-dotenv>=1.0,<2
 PyOpenGL>=3.1.7,<4
 PyOpenGL_accelerate>=3.1.7,<4
 pyautogui>=0.9.54,<1
+Pillow>=10,<13
 mss>=10,<11
 pyperclip>=1.9,<2
