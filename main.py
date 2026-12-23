@@ -25,7 +25,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ai_engine import GeminiWorker
+from ai_engine import OpenAIWorker
 from voice_engine import VoiceWorker
 
 
@@ -261,7 +261,7 @@ class JarvisWindow(QMainWindow):
 
         if self.ai_thread is None:
             self.ai_thread = QThread(self)
-            self.ai_worker = GeminiWorker()
+            self.ai_worker = OpenAIWorker()
             self.ai_worker.moveToThread(self.ai_thread)
             self.ai_thread.started.connect(self.ai_worker.initialize)
             self.ai_worker.status_changed.connect(self._on_ai_status)
