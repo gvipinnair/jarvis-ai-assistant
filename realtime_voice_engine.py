@@ -191,6 +191,7 @@ class RealtimeVoiceWorker(QObject):
             {"name": "press_key", "description": "Press one allowlisted key after approval. Enter can submit or send, so its consequence must be stated in the approval dialog.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}}, "required": ["key"]}},
             {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut after approval.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
             {"name": "git_status", "description": "Read-only inspection of the configured local JARVIS repository status and current branch.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "read_project_file", "description": "Read a tracked source or documentation file after the exact file content is shown for approval before sharing it with Gemini.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}}, "required": ["path"]}},
             {"name": "git_stage_files", "description": "Stage only the explicitly listed repository files after showing the exact file list for approval. Never stage secrets.", "parameters": {"type": "OBJECT", "properties": {"files": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["files"]}},
             {"name": "git_pull", "description": "Pull the current branch from origin using fast-forward-only after user approval.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "git_commit_staged", "description": "Commit only already-staged files after the staged file list and commit message are approved.", "parameters": {"type": "OBJECT", "properties": {"message": {"type": "STRING"}}, "required": ["message"]}},
@@ -218,6 +219,8 @@ class RealtimeVoiceWorker(QObject):
             if function_name == "hotkey":
                 await asyncio.to_thread(screen_tools.hotkey, arguments["keys"])
                 return "Approved keyboard shortcut completed."
+            if function_name == "read_project_file":
+                return await asyncio.to_thread(repair_tools.read_file, str(arguments["path"]))
             if function_name == "git_status":
                 status, branch_name = await asyncio.gather(
                     asyncio.to_thread(git_tools.status),
