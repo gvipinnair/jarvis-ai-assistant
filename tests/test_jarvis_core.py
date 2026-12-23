@@ -45,6 +45,9 @@ class TaskStoreTests(unittest.TestCase):
                     ("Check the server", past, now),
                 )
                 store._db.commit()
+            claimed = store.claim_due_reminders()
+            self.assertEqual(len(claimed), 1)
+            store.release_due_reminders([claimed[0]["id"]])
             self.assertEqual(len(store.claim_due_reminders()), 1)
             self.assertEqual(store.claim_due_reminders(), [])
             store.close()
