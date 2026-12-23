@@ -81,6 +81,9 @@ Only call a desktop or Git tool when the user clearly asks for that action.
 Every screen capture, click, key press, typing action, Git write/network operation,
 code patch, rollback, or test run requires a separate visible user approval in JARVIS.
 Never claim an action succeeded until its tool response confirms success.
+When an approval-gated tool is called, ask a short spoken question naming the action;
+the user can say exactly "Yes, Jarvis" or "No, Jarvis" while the visible approval
+window remains available. Never treat unrelated speech as approval.
 Never try to bypass a denied or timed-out approval. Do not send messages, submit forms,
 or perform purchases without showing the exact content/action for approval.
 For screen coordinates, capture the screen first and use only coordinates visible
@@ -398,34 +401,37 @@ class RealtimeVoiceWorker(QObject):
                                 await session.send_realtime_input(audio=packet)
 
                 tool_tasks = set()
+                tool_execution_lock = asyncio.Lock()
 
                 async def handle_function_call(function_call):
-                    try:
-                        result = await execute_tool(
-                            function_call.name,
-                            function_call.args,
-                            session,
-                        )
-                        response_payload = {
-                            "status": "ok",
-                            "retryable": False,
-                            "message": str(result) or "Operation completed successfully.",
-                        }
-                    except Exception as tool_error:
-                        response_payload = {
-                            "status": "error",
-                            "retryable": False,
-                            "message": f"Action not completed: {type(tool_error).__name__}: {tool_error}",
-                        }
-                        print(f"[JARVIS] Tool {function_call.name} failed: {response_payload['message']}")
-                    async with send_lock:
-                        await session.send_tool_response(
-                            function_responses=[{
-                                "name": function_call.name,
-                                "response": response_payload,
-                                "id": function_call.id,
-                            }]
-                        )
+                    # Serialize approvals so a spoken yes/no maps to one visible request.
+                    async with tool_execution_lock:
+                        try:
+                            result = await execute_tool(
+                                function_call.name,
+                                function_call.args,
+                                session,
+                            )
+                            response_payload = {
+                                "status": "ok",
+                                "retryable": False,
+                                "message": str(result) or "Operation completed successfully.",
+                            }
+                        except Exception as tool_error:
+                            response_payload = {
+                                "status": "error",
+                                "retryable": False,
+                                "message": f"Action not completed: {type(tool_error).__name__}: {tool_error}",
+                            }
+                            print(f"[JARVIS] Tool {function_call.name} failed: {response_payload['message']}")
+                        async with send_lock:
+                            await session.send_tool_response(
+                                function_responses=[{
+                                    "name": function_call.name,
+                                    "response": response_payload,
+                                    "id": function_call.id,
+                                }]
+                            )
 
                 async def receive_gemini():
                     nonlocal first_gemini_audio
@@ -513,7 +519,7 @@ class RealtimeVoiceWorker(QObject):
                         if timed_out and speaker_buffer and time.monotonic() - last_audio_at >= 0.12:
                             pcm = bytes(speaker_buffer)
                             speaker_buffer.clear()
-                            pcm += b"\\x00" * (frame_bytes - len(pcm))
+                            pcm += b"\x00" * (frame_bytes - len(pcm))
                             self.status_changed.emit("JARVIS SPEAKING")
                             await asyncio.to_thread(output_stream.write, pcm)
 
