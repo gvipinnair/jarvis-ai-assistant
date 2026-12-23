@@ -74,8 +74,10 @@ safety-first foundation for future JARVIS tools. They are intentionally separate
 from the real-time audio engine and are **not yet connected to voice commands or
 the desktop UI**.
 
-- Screen capture, clicks, typing, and key presses require a callback that approves
-  each exact action. Without an approval handler, all screen actions fail closed.
+- Screen capture, clicks, typing, and key presses require a visible dialog showing
+  the exact action or text. Closing or denying the dialog cancels the operation.
+- Screenshots and source files are shared with Gemini only after a separate dialog
+  explicitly approves that data transfer.
 - Git status, branch, diff, and recent commit inspection are read-only. Fetch,
   pull, commit, and push each require a separate approval callback.
 - Git authentication uses the user's existing Git Credential Manager setup.
@@ -87,6 +89,7 @@ the desktop UI**.
 
 Run the dependency-light safety checks with `python -m unittest discover -s tests`.
 
-The next integration step is a visible approval dialog and explicit Gemini tool
-routing. Until that is implemented, these modules are library components only;
-the current voice assistant cannot invoke them.
+The voice assistant can now request these tools through Gemini Live. Gmail/WhatsApp
+provider integrations, window/app discovery, and richer multi-window navigation
+remain future work; the current screen tools use screenshots and approved mouse/
+keyboard actions.
