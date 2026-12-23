@@ -1,24 +1,23 @@
 """Approval-gated code repair primitives for JARVIS.
 
-This module accepts unified Git patches, rejects protected paths, creates local
-backups, checks the patch before applying it, and provides rollback. It does not
-generate patches, run arbitrary shell commands, or push changes to GitHub.
+Only validated unified patches are accepted. Protected paths and symlinks are
+rejected; existing files are backed up before changes; rollback is available.
+No arbitrary shell commands or automatic Git pushes are supported.
 """
 from __future__ import annotations
 
 import json
 import shutil
 import subprocess
-import tempfile
+import sys
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable
-
 
 ApprovalCallback = Callable[[str, dict], bool]
 PROTECTED_PARTS = {
-    ".git", ".venv", ".venv312", "__pycache__", ".env", "secrets",
-    "credentials", "credential", "keys", "certs",
+    ".git", ".venv", ".venv312", "__pycache__", "secrets",
+    "credentials", "credential", "keys", "certs", ".jarvis_backups",
 }
 BACKUP_DIR = ".jarvis_backups"
 
@@ -36,31 +35,53 @@ class SelfRepair:
         if self._approval_callback(action, details) is not True:
             raise PermissionError(f"User did not approve self-repair action: {action}")
 
+    def _safe_path(self, value: str) -> Path:
+        normalized = value.replace("\\", "/")
+        relative = PurePosixPath(normalized)
+        if relative.is_absolute() or not relative.parts or ".." in relative.parts:
+            raise PermissionError(f"Unsafe patch path: {value}")
+        if any(part.lower() in PROTECTED_PARTS or part.lower().startswith(".env") for part in relative.parts):
+            raise PermissionError(f"Patch touches a protected path: {value}")
+
+        target = self.repository.joinpath(*relative.parts)
+        current = self.repository
+        for part in relative.parts:
+            current = current / part
+            if current.is_symlink():
+                raise PermissionError(f"Patch path contains a symlink: {value}")
+        resolved = target.resolve(strict=False)
+        if self.repository not in resolved.parents:
+            raise PermissionError(f"Patch path escapes the repository: {value}")
+        return target
+
     def _git(self, args: list[str], patch: str | None = None) -> subprocess.CompletedProcess:
         return subprocess.run(
-            ["git", *args],
-            cwd=self.repository,
-            input=patch,
-            text=True,
-            capture_output=True,
-            timeout=60,
-            check=False,
-            shell=False,
+            ["git", *args], cwd=self.repository, input=patch, text=True,
+            capture_output=True, timeout=60, check=False, shell=False,
         )
 
-    @staticmethod
-    def _changed_paths(patch: str) -> list[str]:
-        paths = []
+    def _changed_paths(self, patch: str) -> list[str]:
+        paths: list[str] = []
+        old_paths: list[str] = []
         for line in patch.splitlines():
-            if line.startswith("+++ b/"):
-                paths.append(line[6:].strip())
+            if line.startswith("+++ "):
+                value = line[4:].strip()
+                if value == "/dev/null":
+                    raise PermissionError("File deletion patches are not supported.")
+                if not value.startswith("b/"):
+                    raise ValueError("Patch has an invalid destination path.")
+                paths.append(value[2:])
+            elif line.startswith("--- "):
+                value = line[4:].strip()
+                old_paths.append(None if value == "/dev/null" else value.removeprefix("a/"))
         if not paths:
             raise ValueError("Patch contains no recognised file changes.")
         unique = list(dict.fromkeys(paths))
         for value in unique:
-            path = Path(value)
-            if path.is_absolute() or ".." in path.parts or any(part.lower() in PROTECTED_PARTS for part in path.parts):
-                raise PermissionError(f"Patch touches a protected or unsafe path: {value}")
+            self._safe_path(value)
+        for old in old_paths:
+            if old is not None and old not in unique:
+                raise PermissionError("File renames are not supported by the repair module.")
         return unique
 
     def apply_patch(self, patch: str) -> str:
@@ -69,7 +90,7 @@ class SelfRepair:
         paths = self._changed_paths(patch)
         check = self._git(["apply", "--check", "--"], patch)
         if check.returncode:
-            raise RuntimeError(check.stderr.strip() or "Patch validation failed.")
+            raise RuntimeError("Git rejected the patch during validation.")
 
         self._authorize("apply_code_patch", {"files": paths, "patch_bytes": len(patch.encode("utf-8"))})
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
@@ -78,7 +99,7 @@ class SelfRepair:
         manifest = {"created_at": stamp, "files": []}
 
         for relative in paths:
-            source = self.repository / relative
+            source = self._safe_path(relative)
             exists = source.is_file()
             manifest["files"].append({"path": relative, "existed": exists})
             if exists:
@@ -86,12 +107,10 @@ class SelfRepair:
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copy2(source, destination)
 
-        (backup_root / "manifest.json").write_text(
-            json.dumps(manifest, indent=2), encoding="utf-8"
-        )
+        (backup_root / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
         applied = self._git(["apply", "--"], patch)
         if applied.returncode:
-            raise RuntimeError(applied.stderr.strip() or f"Patch failed; backup retained at {backup_root}")
+            raise RuntimeError(f"Patch application failed; backup retained at {backup_root}")
         return str(backup_root.relative_to(self.repository))
 
     def rollback(self, backup_id: str) -> None:
@@ -99,13 +118,15 @@ class SelfRepair:
         expected_root = (self.repository / BACKUP_DIR).resolve()
         if expected_root not in backup_root.parents or not backup_root.is_dir():
             raise ValueError("Unknown or invalid backup identifier.")
-        manifest_path = backup_root / "manifest.json"
-        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-        paths = [item["path"] for item in manifest.get("files", [])]
+        manifest = json.loads((backup_root / "manifest.json").read_text(encoding="utf-8"))
+        entries = manifest.get("files", [])
+        paths = [item["path"] for item in entries]
+        for relative in paths:
+            self._safe_path(relative)
         self._authorize("rollback_code_changes", {"backup": backup_id, "files": paths})
 
-        for item in manifest.get("files", []):
-            target = self.repository / item["path"]
+        for item in entries:
+            target = self._safe_path(item["path"])
             if item["existed"]:
                 saved = backup_root / item["path"]
                 if not saved.is_file():
@@ -116,20 +137,19 @@ class SelfRepair:
                 target.unlink()
 
     def run_approved_checks(self, run_tests: bool = False) -> str:
-        commands = [["python", "-m", "compileall", "-q", "."]]
+        tracked = self._git(["ls-files", "-z", "--", "*.py"]).stdout
+        python_files = [item for item in tracked.split("\0") if item]
+        if not python_files:
+            raise RuntimeError("No tracked Python files were found to compile.")
+        commands = [[sys.executable, "-m", "py_compile", *python_files]]
         if run_tests:
-            commands.append(["python", "-m", "pytest", "-q"])
+            commands.append([sys.executable, "-m", "pytest", "-q"])
         self._authorize("run_project_checks", {"commands": commands})
         outputs = []
         for command in commands:
             result = subprocess.run(
-                command,
-                cwd=self.repository,
-                capture_output=True,
-                text=True,
-                timeout=300,
-                check=False,
-                shell=False,
+                command, cwd=self.repository, capture_output=True, text=True,
+                timeout=300, check=False, shell=False,
             )
             outputs.append(f"$ {' '.join(command)}\n{result.stdout}{result.stderr}")
             if result.returncode:
