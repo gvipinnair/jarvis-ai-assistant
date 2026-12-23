@@ -85,6 +85,8 @@ the desktop UI**.
   Applying a patch, rolling it back, and running project checks require approval.
 - JARVIS does not run arbitrary shell commands or push code automatically.
 
+Run the dependency-light safety checks with `python -m unittest discover -s tests`.
+
 The next integration step is a visible approval dialog and explicit Gemini tool
 routing. Until that is implemented, these modules are library components only;
 the current voice assistant cannot invoke them.
