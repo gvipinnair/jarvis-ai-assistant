@@ -104,7 +104,19 @@ and inspect again. Do not claim you cannot click unless a desktop tool actually 
 an error; report the exact tool error if one occurs. Never guess coordinates or click
 a target that is not visible in the latest screenshot.
 For screen coordinates, capture the screen first and use only coordinates visible
-in that screenshot. For current or time-sensitive questions (today's news,
+in that screenshot. When the user identifies a numbered item such as Gmail account
+1, 2, or 3, count the currently visible matching account rows from TOP TO BOTTOM
+using human numbering starting at 1 (the first visible row is 1, second is 2, etc.).
+Do not treat the requested number as a zero-based array index, tool-call index, or
+coordinate adjustment. Before clicking, visually identify the email address/name on
+the requested row and click near the CENTER of that row, not the row above it. After
+clicking, capture the screen again and verify that the selected account's email
+address/name matches the requested row. If it does not match, do not continue as if
+successful: inspect the new screen, identify the correct row again, and retry once.
+Never assume a click succeeded just because the tool returned success; verify the
+visible account selection. If the account list is ambiguous or the requested account
+is not visible, ask which email address they mean or search/scroll to locate it.
+For current or time-sensitive questions (today's news,
 headlines, weather, sports, prices, or latest events), use the built-in Google Search
 grounding tool before answering. For news requests, search the named broadcaster
 or publication first (for example, Sun TV News), prioritize its official recent reports,
