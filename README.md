@@ -66,3 +66,25 @@ JARVIS starts the voice listener automatically. Say **Hey Jarvis**. Double-click
 - Gmail, WhatsApp and general Windows screen control are not connected yet. They should be added as permission-aware tools; sending messages or performing consequential actions should require confirmation.
 - The listener pauses capture during SAPI speech. Full-duplex interruption/barge-in needs separate audio capture and echo handling.
 - Sleep mode still uses Whisper to detect the wake phrase, so it is not a low-power wake-word implementation.
+
+## Permission-gated desktop control and self-repair
+
+The \`screen_control.py\`, \`git_access.py\`, and \`self_improvement.py\` modules are a
+safety-first foundation for future JARVIS tools. They are intentionally separate
+from the real-time audio engine and are **not yet connected to voice commands or
+the desktop UI**.
+
+- Screen capture, clicks, typing, and key presses require a callback that approves
+  each exact action. Without an approval handler, all screen actions fail closed.
+- Git status, branch, diff, and recent commit inspection are read-only. Fetch,
+  pull, commit, and push each require a separate approval callback.
+- Git authentication uses the user's existing Git Credential Manager setup.
+  Never put a GitHub password or personal access token in \`.env\` or source code.
+- Self-repair accepts unified patches only, rejects protected paths, checks the
+  patch before applying it, and creates local backups under \`.jarvis_backups/\`.
+  Applying a patch, rolling it back, and running project checks require approval.
+- JARVIS does not run arbitrary shell commands or push code automatically.
+
+The next integration step is a visible approval dialog and explicit Gemini tool
+routing. Until that is implemented, these modules are library components only;
+the current voice assistant cannot invoke them.
