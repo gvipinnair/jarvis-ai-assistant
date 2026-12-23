@@ -26,7 +26,7 @@ You are a desktop assistant but do not claim to control apps, files, or the
 computer unless that capability is actually connected and has confirmed success."""
 
 
-class RealtimeVoiceWorker(QObject):
+class _StopRequested(Exception):\n    """Internal signal used to shut down the asyncio task group."""\n\n\nclass RealtimeVoiceWorker(QObject):
     """Full-duplex microphone + Gemini Live audio worker."""
 
     status_changed = Signal(str)
@@ -45,7 +45,7 @@ class RealtimeVoiceWorker(QObject):
         self.device_index = int(device_index)
         self.idle_sleep_seconds = int(idle_sleep_seconds)
         self.wake_word = (wake_word or "jarvis").lower().strip()
-        self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-4-live").strip()
+        self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live").strip()
         self.voice = voice or os.getenv("JARVIS_LIVE_VOICE", "Aoede").strip()
         self._stop_event = threading.Event()
         self._active = threading.Event()
@@ -215,7 +215,7 @@ class RealtimeVoiceWorker(QObject):
                 async def stop_watcher():
                     while not self._stop_event.is_set():
                         await asyncio.sleep(0.1)
-                    raise asyncio.CancelledError()
+                    raise _StopRequested()
 
                 tasks = [
                     asyncio.create_task(capture_microphone()),
