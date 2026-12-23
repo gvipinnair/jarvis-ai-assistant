@@ -32,9 +32,8 @@ class GitAccess:
             shell=False,
         )
         if result.returncode:
-            # Do not echo credential-helper output or environment details.
-            message = result.stderr.strip().splitlines()
-            raise RuntimeError(message[-1] if message else "Git command failed.")
+            # Never echo raw Git stderr: remote URLs or helpers can leak secrets.
+            raise RuntimeError("Git command failed. Check Git Credential Manager and repository status locally.")
         return result.stdout.strip()
 
     def _authorize(self, action: str, details: dict) -> None:
