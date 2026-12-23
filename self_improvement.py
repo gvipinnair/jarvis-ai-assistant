@@ -86,6 +86,25 @@ class SelfRepair:
                 raise PermissionError("File renames are not supported by the repair module.")
         return unique
 
+    def read_file(self, relative: str) -> str:
+        """Read a bounded, non-secret project source file after approval."""
+        target = self._safe_path(relative)
+        allowed_suffixes = {".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".ini", ".cfg"}
+        if target.suffix.lower() not in allowed_suffixes:
+            raise PermissionError("Only approved source and documentation file types can be read.")
+        if not target.is_file() or target.stat().st_size > 30_000:
+            raise ValueError("File is missing or exceeds the 30 KB inspection limit.")
+        tracked = self._git(["ls-files", "--error-unmatch", "--", relative])
+        if tracked.returncode:
+            raise PermissionError("Only tracked repository files can be inspected.")
+        content = target.read_text(encoding="utf-8")
+        self._authorize("share_project_file_with_gemini", {
+            "path": relative,
+            "content": content,
+            "bytes": len(content.encode("utf-8")),
+        })
+        return content
+
     def apply_patch(self, patch: str) -> str:
         if not isinstance(patch, str) or not patch.strip() or len(patch) > 500_000:
             raise ValueError("Patch is empty or exceeds the 500 KB safety limit.")
