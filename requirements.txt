@@ -1,4 +1,6 @@
 PySide6>=6.7,<7
 PyAudio>=0.2.14,<1
 google-genai>=1.0.0,<2
+openwakeword>=0.6.0,<1
+numpy>=1.26,<3
 python-dotenv>=1.0,<2
