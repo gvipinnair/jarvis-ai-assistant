@@ -203,7 +203,7 @@ class ArcReactor(QOpenGLWidget):
         # Recessed energy chamber.
         glColor4f(0.18, 0.012, 0.018, 0.98)
         self._disc(0.50, 48)
-        # Layered triangular emitter with a luminous cyan edge.
+        # Layered triangular emitter with a luminous hot-red edge.
         for scale, alpha in ((0.47, 0.22), (0.39, 0.42), (0.30, 0.85)):
             glColor4f(0.72 + 0.28 * pulse, 0.025, 0.015, alpha)
             glBegin(GL_TRIANGLES)
