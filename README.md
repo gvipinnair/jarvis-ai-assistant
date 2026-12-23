@@ -22,7 +22,7 @@ Use Python 3.12.
 1. Pull the `feature/natural-conversation` branch and activate your existing virtual environment:
 
    ```powershell
-   git pull origin feature/natural-conversation
+   git pull origin feature/safe-screen-control-self-repair
    .\.venv\Scripts\Activate.ps1
    ```
 
@@ -74,13 +74,14 @@ connected to Gemini Live through a visible, per-action approval dialog in the
 desktop UI. They remain separate from the audio capture/playback implementation.
 
 - Screen capture, clicks, typing, and key presses require a visible dialog showing
-  the exact action or text. Closing or denying the dialog cancels the operation.
-- Screenshots and source files are shared with Gemini only after a separate dialog
-  explicitly approves that data transfer.
+  the exact action or text. The screen-capture dialog explicitly states that the
+  screenshot will be shared with the active Gemini session. Closing or denying it
+  cancels the operation. Source files are shared only after a separate dialog shows
+  the exact file content and receives approval.
 - Screen text entry uses the local clipboard for Unicode support and restores the
   previous clipboard contents after pasting.
-- Git status is read-only. Staging, pulling, committing, and pushing each require
-  separate approval. Git pushes are normal pushes only; force-push is not exposed.
+- Git status is read-only. Fetching, staging, pulling, committing, and pushing each
+  require separate approval. Fetching does not merge changes or modify working files. Git pushes are normal pushes only; force-push is not exposed.
 - Git authentication uses the user's existing Windows Git Credential Manager.
   Never put a GitHub password or personal access token in \`.env\` or source code.
 - Self-repair can inspect tracked source/documentation files (with approval), accept
