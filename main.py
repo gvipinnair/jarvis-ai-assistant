@@ -9,7 +9,7 @@ import random
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QSettings, QThread, QTimer
+from PySide6.QtCore import QPoint, Qt, QSettings, QThread, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication, QMenu, QDialog, QLabel, QPlainTextEdit,
@@ -28,6 +28,7 @@ from realtime_voice_engine import RealtimeVoiceWorker
 class ArcReactor(QOpenGLWidget):
     """Transparent, draggable OpenGL reactor with state-driven 3D animation."""
 
+    voice_approval_received = Signal(str, bool)
     SIZE = 260
 
     def __init__(self):
@@ -50,6 +51,7 @@ class ArcReactor(QOpenGLWidget):
         self.drag_offset = None
         self.listener = None
         self.listener_thread = None
+        self._approval_dialogs = {}
         self.closing = False
         self.gl_ready = False
         self._torus_lists = {}
@@ -380,6 +382,7 @@ class ArcReactor(QOpenGLWidget):
         self.listener_thread.started.connect(self.listener.run)
         self.listener.status_changed.connect(self.set_state)
         self.listener.action_requested.connect(self.show_action_approval)
+        self.listener.voice_approval_resolved.connect(self.on_voice_approval)
         self.listener.error.connect(self.on_error)
         self.listener.finished.connect(self.listener_thread.quit)
         self.listener.finished.connect(self.listener.deleteLater)
@@ -394,7 +397,8 @@ class ArcReactor(QOpenGLWidget):
         details = request.get("details", {})
         dialog = QDialog(self)
         dialog.setWindowTitle("JARVIS · Permission Required")
-        dialog.setModal(True)
+        dialog.setWindowFlag(Qt.WindowType.WindowStaysOnTopHint, True)
+        dialog.setWindowModality(Qt.WindowModality.ApplicationModal)
         dialog.setMinimumSize(620, 420)
 
         layout = QVBoxLayout(dialog)
@@ -426,10 +430,20 @@ class ArcReactor(QOpenGLWidget):
         buttons.rejected.connect(dialog.reject)
         layout.addWidget(buttons)
 
-        approved = dialog.exec() == QDialog.DialogCode.Accepted
+        self._approval_dialogs[request_id] = dialog
+        try:
+            approved = dialog.exec() == QDialog.DialogCode.Accepted
+        finally:
+            self._approval_dialogs.pop(request_id, None)
         if self.listener is not None:
             self.listener.resolve_action(request_id, approved)
         print(f"[JARVIS] Permission {'approved' if approved else 'denied'}: {action}")
+
+    def on_voice_approval(self, request_id, approved):
+        """Close the approval dialog after a clear spoken yes/no."""
+        dialog = self._approval_dialogs.get(str(request_id))
+        if dialog is not None:
+            dialog.accept() if approved else dialog.reject()
 
     def on_error(self, message):
         print(f"[JARVIS] {message}")
@@ -450,6 +464,9 @@ class ArcReactor(QOpenGLWidget):
                 event.ignore()
                 return
         event.accept()
+        app = QApplication.instance()
+        if app is not None:
+            app.quit()
 
 
 if __name__ == "__main__":
@@ -461,7 +478,7 @@ if __name__ == "__main__":
     QSurfaceFormat.setDefaultFormat(fmt)
 
     app = QApplication(sys.argv)
-    app.setQuitOnLastWindowClosed(True)
+    app.setQuitOnLastWindowClosed(False)
     reactor = ArcReactor()
     screen = app.primaryScreen().availableGeometry()
     reactor.move(screen.right() - reactor.width() - 36, screen.bottom() - reactor.height() - 48)
