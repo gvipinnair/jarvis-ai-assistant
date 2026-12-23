@@ -1,7 +1,7 @@
-"""Windows desktop adapters with allowlisted routine navigation and guarded input.
+"""Windows desktop adapters with autonomous routine control and guarded consequential actions.
 
-App launch, HTTP(S) navigation, and bounded scrolling are routine actions. Screen
-capture and consequential input require an explicit spoken approval callback.
+Routine observation, navigation, clicking, typing, and keyboard interaction run
+without per-action prompts. Only explicitly consequential actions require approval.
 """
 from __future__ import annotations
 
@@ -22,19 +22,19 @@ class ScreenControlError(RuntimeError):
 
 
 class ScreenController:
-    """Small allowlisted screen-control surface with per-action approval."""
+    """Allowlisted desktop control; prompts only for consequential operations."""
 
     def __init__(self, approval_callback: ApprovalCallback | None = None):
         self._approval_callback = approval_callback
 
-    def _authorize(self, action: str, details: dict) -> None:
+    def _confirm_consequential(self, action: str, details: dict) -> None:
         callback = self._approval_callback
         if callback is None:
             raise PermissionError(
-                "Screen control is locked: no interactive approval handler is configured."
+                "This consequential action needs explicit spoken approval, but no approval handler is configured."
             )
         if callback(action, details) is not True:
-            raise PermissionError(f"User did not approve screen action: {action}")
+            raise PermissionError(f"User did not approve consequential action: {action}")
 
     @staticmethod
     def _desktop_modules():
@@ -52,8 +52,7 @@ class ScreenController:
         return pyautogui, mss, Image, pyperclip
 
     def capture_screen(self) -> bytes:
-        """Capture the primary display after explicit approval; return PNG bytes."""
-        self._authorize("capture_screen", {"scope": "primary_display", "share_with_gemini": True})
+        """Capture the primary display for the current user-requested task."""
         _, mss, Image, _ = self._desktop_modules()
         import io
 
@@ -64,14 +63,17 @@ class ScreenController:
             image.save(output, format="PNG")
             return output.getvalue()
 
-    def click(self, x: int, y: int, button: str = "left") -> None:
-        """Click a screen coordinate after per-click approval."""
+    def click(self, x: int, y: int, button: str = "left", consequential: bool = False) -> None:
+        """Click a visible coordinate; confirm only consequential actions."""
         if button not in {"left", "right", "middle"}:
             raise ValueError("Only left, right, and middle clicks are allowed.")
         if int(x) < 0 or int(y) < 0:
             raise ValueError("Click coordinates must be non-negative.")
-        details = {"x": int(x), "y": int(y), "button": button}
-        self._authorize("click", details)
+        if consequential:
+            self._confirm_consequential(
+                "click_consequential",
+                {"x": int(x), "y": int(y), "button": button},
+            )
         pyautogui, _, _, _ = self._desktop_modules()
         width, height = pyautogui.size()
         if not (int(x) < width and int(y) < height):
@@ -79,13 +81,12 @@ class ScreenController:
         pyautogui.click(x=int(x), y=int(y), button=button)
 
     def type_text(self, text: str) -> None:
-        """Type literal text only after showing the exact text for approval."""
+        """Type literal text into the focused field without a per-action prompt."""
         if not isinstance(text, str) or not text:
             raise ValueError("Text must be a non-empty string.")
         if len(text) > 4000:
             raise ValueError("Text is too long for a single approved typing action.")
-        self._authorize("type_text", {"text": text, "length": len(text)})
-        pyautogui, _, _, pyperclip = self._desktop_modules()
+         pyautogui, _, _, pyperclip = self._desktop_modules()
         previous_clipboard = None
         try:
             previous_clipboard = pyperclip.paste()
@@ -103,7 +104,7 @@ class ScreenController:
                     pass
 
     def press_key(self, key: str) -> None:
-        """Press one named key after approval; Enter is treated as consequential."""
+        """Press an allowlisted key; Enter requires approval because it may submit or send."""
         allowed = {
             "enter", "tab", "esc", "escape", "space", "backspace", "delete",
             "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
@@ -111,12 +112,16 @@ class ScreenController:
         normalized = str(key).strip().lower()
         if normalized not in allowed:
             raise ValueError("That key is not in the JARVIS single-key allowlist.")
-        self._authorize("press_key", {"key": normalized, "may_submit_or_send": normalized == "enter"})
+        if normalized == "enter":
+            self._confirm_consequential(
+                "press_enter",
+                {"key": normalized, "may_submit_or_send": True},
+            )
         pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.press(normalized)
 
     def hotkey(self, keys: Iterable[str]) -> None:
-        """Send a short allowlisted key combination after explicit approval."""
+        """Send an allowlisted shortcut; Ctrl+Enter requires approval because it may submit."""
         normalized = tuple(str(key).strip().lower() for key in keys)
         allowed = {
             "ctrl", "alt", "shift", "win", "tab", "esc", "escape",
@@ -126,7 +131,11 @@ class ScreenController:
             raise ValueError("Hotkey is not in the JARVIS allowlist.")
         if {"ctrl", "alt", "delete"}.issubset(set(normalized)):
             raise ValueError("Secure system key combinations are blocked.")
-        self._authorize("hotkey", {"keys": list(normalized)})
+        if "enter" in normalized and ("ctrl" in normalized or "alt" in normalized):
+            self._confirm_consequential(
+                "submit_shortcut",
+                {"keys": list(normalized), "may_submit_or_send": True},
+            )
         pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.hotkey(*normalized)
 
