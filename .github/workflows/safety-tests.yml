@@ -1,0 +1,24 @@
+name: JARVIS safety checks
+
+on:
+  push:
+    branches:
+      - feature/gemini-live-screen-control-integration
+  pull_request:
+    branches:
+      - feature/gemini-live-screen-control-integration
+
+jobs:
+  safety:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile JARVIS modules
+        run: python -m py_compile main.py realtime_voice_engine.py screen_control.py git_access.py self_improvement.py
+      - name: Run safety tests
+        run: python -m unittest discover -s tests -v
