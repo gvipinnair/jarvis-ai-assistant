@@ -59,7 +59,7 @@ Use Python 3.12.
 
 ## Configuration
 
-- `OPENAI_MODEL`: OpenAI API model ID. Default: `gpt-6-luna`. The model must be enabled for your API project.
+- `OPENAI_MODEL`: OpenAI API model ID. Default: `gpt-6`. The model must be enabled for your API project.
 - `JARVIS_MIC_DEVICE`: Windows microphone device index. Default: `1`.
 - `WHISPER_MODEL`: Whisper model size. Default: `base`.
 - `WHISPER_DEVICE`: `cpu` by default; `cuda` only when a compatible CUDA setup is installed.
