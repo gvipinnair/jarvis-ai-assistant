@@ -260,6 +260,19 @@ class RealtimeVoiceWorker(QObject):
                             wake_model.reset()
                             self.status_changed.emit('SLEEP MODE · SAY "HEY JARVIS"')
 
+                async def keep_session_alive():
+                    # The Live API may close an otherwise healthy WebSocket when
+                    # it receives no client messages while local wake-word detection
+                    # is running. Send a short SILENCE frame periodically; never send
+                    # microphone audio to Gemini until the local wake word activates.
+                    silence = b"\\x00" * (self.CHUNK_FRAMES * 2)
+                    while not self._stop_event.is_set():
+                        if not self._active.is_set():
+                            await session.send_realtime_input(
+                                audio={"data": silence, "mime_type": "audio/pcm"}
+                            )
+                        await asyncio.sleep(15)
+
                 async def stop_watcher():
                     while not self._stop_event.is_set():
                         await asyncio.sleep(0.1)
@@ -271,6 +284,7 @@ class RealtimeVoiceWorker(QObject):
                     asyncio.create_task(receive_gemini()),
                     asyncio.create_task(play_speaker()),
                     asyncio.create_task(monitor_idle()),
+                    asyncio.create_task(keep_session_alive()),
                     asyncio.create_task(stop_watcher()),
                 ]
                 done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
