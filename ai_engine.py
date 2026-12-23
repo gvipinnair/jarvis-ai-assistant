@@ -54,7 +54,7 @@ class OpenAIWorker(QObject):
     def __init__(self):
         super().__init__()
         self.api_key = os.getenv("OPENAI_API_KEY", "").strip()
-        self.model_name = os.getenv("OPENAI_MODEL", "gpt-6-luna").strip()
+        self.model_name = os.getenv("OPENAI_MODEL", "gpt-6").strip()
         self.client = None
         self.history = []
         self.pending_questions = []
