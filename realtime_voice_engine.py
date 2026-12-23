@@ -100,6 +100,10 @@ read only the single account connected to JARVIS, so use the browser for any oth
 For searching inside a site, prefer a search URL or clicking the result. Use press_key
 enter with intent "search" or "navigate" only when Enter cannot send or submit anything.
 
+For a WhatsApp message: open_app whatsapp, search and click the chat, check the chat name
+in the screenshot, then type_text with window="WhatsApp" and the message box coordinates.
+If the user only asked to type it, stop there and say it is not sent yet.
+
 Confirmation is required before sending messages, payments, purchases, deleting data,
 submitting consequential forms or anything irreversible. Set consequential=true on such a
 click. When a tool answers confirmation_required, say exactly what will happen, ask yes or
@@ -206,7 +210,7 @@ class RealtimeVoiceWorker(QObject):
         function_declarations = [
             {"name": "capture_screen", "description": "Capture the primary display for visual understanding during the user's requested task. Routine observation; no approval prompt.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "click_screen", "description": "Click a visible screen coordinate as a routine task step. Capture the screen first. Coordinates are 0-1000 across the screenshot. Set consequential=true only when the click activates a clearly identified Send, Submit, Delete, Purchase, Pay, or similarly irreversible action; those require spoken approval.", "parameters": {"type": "OBJECT", "properties": {"x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "button": {"type": "STRING", "enum": ["left", "right", "middle"]}, "consequential": {"type": "BOOLEAN"}}, "required": ["x", "y"]}},
-            {"name": "type_text", "description": "Type the exact supplied text into the currently focused field as a routine action. Typing a draft does not send or submit it.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}}, "required": ["text"]}},
+            {"name": "type_text", "description": "Paste text into an input box. Pass window (for example WhatsApp) to require that app, and x and y (0-1000) of the input box to click it first; both are needed for WhatsApp. It does not send. Only say it was typed if the result says Verified or the screenshot shows it.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}, "window": {"type": "STRING"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["text"]}},
             {"name": "press_key", "description": "Press one allowlisted key. For enter, set intent to search or navigate when it cannot send or submit; otherwise it needs confirmation.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}, "intent": {"type": "STRING", "enum": ["search", "navigate", "submit"]}}, "required": ["key"]}},
             {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut. Routine shortcuts need no approval.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
             {"name": "git_status", "description": "Read-only inspection of the configured local JARVIS repository status and current branch.", "parameters": {"type": "OBJECT", "properties": {}}},
@@ -308,8 +312,7 @@ class RealtimeVoiceWorker(QObject):
                 await asyncio.to_thread(screen_tools.click, int(arguments["x"]), int(arguments["y"]), arguments.get("button", "left"), bool(arguments.get("consequential", False)))
                 return "Screen click completed."
             if function_name == "type_text":
-                await asyncio.to_thread(screen_tools.type_text, str(arguments["text"]))
-                return "Text entry completed."
+                return await asyncio.to_thread(screen_tools.type_text, str(arguments["text"]), arguments.get("window"), arguments.get("x"), arguments.get("y"))
             if function_name == "press_key":
                 await asyncio.to_thread(screen_tools.press_key, str(arguments["key"]), str(arguments.get("intent", "submit")))
                 return "Key press completed."

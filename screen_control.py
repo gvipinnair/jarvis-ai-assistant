@@ -150,16 +150,51 @@ class ScreenController:
         print(f"[JARVIS] Click ({x},{y})/1000 -> desktop ({mapped_x},{mapped_y})")
         pyautogui.click(x=mapped_x, y=mapped_y, button=button)
 
-    def type_text(self, text: str) -> None:
-        """Type literal text into the focused field without a per-action prompt."""
+    def _require_window(self, window: str) -> None:
+        """Make sure the intended application has focus before typing into it."""
+        title = self.foreground_window_title()
+        if not title and os.name != "nt":
+            return
+        if window.lower() not in title.lower():
+            self._focus_window(window)
+            time.sleep(0.5)
+            title = self.foreground_window_title()
+        if window.lower() not in title.lower():
+            raise ScreenControlError(
+                f"Nothing was typed: {window} is not the focused window (focused: {title or 'unknown'})."
+            )
+
+    def type_text(self, text: str, window: str | None = None,
+                  x: int | None = None, y: int | None = None) -> str:
+        """Paste text into an input box.
+
+        ``window`` names the application that must be focused and ``x``/``y`` the
+        input box to click first. In WhatsApp the box is read back, so success is
+        only reported when the text is really there.
+        """
         if not isinstance(text, str) or not text:
             raise ValueError("Text must be a non-empty string.")
         if len(text) > 4000:
             raise ValueError("Text is too long for a single approved typing action.")
+        if (x is None) != (y is None):
+            raise ValueError("Both x and y coordinates are required together.")
+        pyautogui, _, _, pyperclip = self._desktop_modules()
+        if window:
+            self._require_window(str(window).strip())
         title = self.foreground_window_title()
         if self._matches(title, TERMINAL_WINDOWS):
             self._confirm_consequential("type_in_terminal", {"window": title, "text": text})
-        pyautogui, _, _, pyperclip = self._desktop_modules()
+        whatsapp = "whatsapp" in f"{window or ''} {title}".lower()
+        if whatsapp and x is None:
+            raise ScreenControlError(
+                "Nothing was typed: give x and y of the WhatsApp message or search box."
+            )
+        if x is not None:
+            current = pyautogui.size()
+            mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+            pyautogui.click(x=mapped_x, y=mapped_y)
+            time.sleep(0.4)
+
         previous_clipboard = None
         try:
             previous_clipboard = pyperclip.paste()
@@ -167,8 +202,24 @@ class ScreenController:
             pass
         try:
             pyperclip.copy(text)
+            time.sleep(0.1)
             pyautogui.hotkey("ctrl", "v")
-            time.sleep(0.25)
+            # Some apps read the clipboard late; do not restore it too early.
+            time.sleep(0.8)
+            if not whatsapp:
+                return "Paste sent but NOT verified. Check the screenshot shows the text before saying it was typed."
+            marker = "jarvis-not-copied"
+            pyperclip.copy(marker)
+            pyautogui.hotkey("ctrl", "a")
+            pyautogui.hotkey("ctrl", "c")
+            time.sleep(0.3)
+            found = pyperclip.paste().replace("\r\n", "\n")
+            if found == marker or text.replace("\r\n", "\n").strip() not in found:
+                raise ScreenControlError(
+                    "The text did NOT appear in the WhatsApp box. Click inside the box and try again."
+                )
+            pyautogui.press("right")  # drop the selection, cursor at the end
+            return "Verified: the text is in the WhatsApp box. It has not been sent."
         finally:
             if previous_clipboard is not None:
                 try:

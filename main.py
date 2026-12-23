@@ -25,7 +25,7 @@ from realtime_voice_engine import RealtimeVoiceWorker
 class ArcReactor(QOpenGLWidget):
     """Transparent, draggable OpenGL reactor with state-driven 3D animation."""
 
-    SIZE = 260
+    SIZE = 320
 
     def __init__(self):
         super().__init__()
@@ -42,6 +42,9 @@ class ArcReactor(QOpenGLWidget):
 
         self.state = "standby"
         self.phase = 0.0
+        self.clock = 0.0
+        self.color = [1.0, 0.16, 0.05]
+        self.energy = 0.3
         self.assembly = 0.0
         self.assembling = True
         self.drag_offset = None
@@ -71,6 +74,14 @@ class ArcReactor(QOpenGLWidget):
         self.timer.start(30)  # ~33 FPS: smoother desktop load on integrated graphics
         self.setToolTip("JARVIS · Double-click to start/stop listening · Right-click for options")
 
+    PALETTE = {
+        "standby": ((0.95, 0.10, 0.05), 0.25),
+        "listening": ((1.0, 0.30, 0.06), 0.60),
+        "thinking": ((1.0, 0.08, 0.22), 0.85),
+        "speaking": ((1.0, 0.52, 0.12), 1.00),
+        "error": ((0.65, 0.0, 0.03), 0.15),
+    }
+
     def initializeGL(self):
         glClearColor(0.0, 0.0, 0.0, 0.0)
         glEnable(GL_DEPTH_TEST)
@@ -81,6 +92,7 @@ class ArcReactor(QOpenGLWidget):
         glEnable(GL_POINT_SMOOTH)
         glEnable(GL_LIGHTING)
         glEnable(GL_LIGHT0)
+        glEnable(GL_NORMALIZE)  # scaled boxes would otherwise light up white
         glEnable(GL_COLOR_MATERIAL)
         glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE)
         glLightfv(GL_LIGHT0, GL_POSITION, (3.0, 4.0, 6.0, 1.0))
@@ -104,6 +116,11 @@ class ArcReactor(QOpenGLWidget):
     def tick(self):
         speed = {"standby": 0.42, "listening": 0.8, "thinking": 2.7, "speaking": 1.25}.get(self.state, 0.25)
         self.phase = (self.phase + speed) % 360.0
+        self.clock += 0.03
+        # Ease colour and energy so state changes flow instead of jumping.
+        target_color, target_energy = self.PALETTE.get(self.state, self.PALETTE["standby"])
+        self.color = [c + (t - c) * 0.08 for c, t in zip(self.color, target_color)]
+        self.energy += (target_energy - self.energy) * 0.06
         if self.assembling:
             self.assembly = min(1.0, self.assembly + 0.012)
             if self.assembly >= 1.0:
@@ -120,156 +137,212 @@ class ArcReactor(QOpenGLWidget):
             self.state = "listening"
         elif "error" in value or "fail" in value:
             self.state = "error"
-        elif "approval" in value:
+        elif "approval" in value or "connect" in value:
             self.state = "thinking"
         elif "sleep" in value or "standby" in value or "stopp" in value:
             self.state = "standby"
         self.update()
 
     def paintGL(self):
+        glClearColor(0.0, 0.0, 0.0, 0.0)
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
         if not self.gl_ready:
             return
+        glEnable(GL_BLEND)
+        self._normal_blend()
 
         glMatrixMode(GL_MODELVIEW)
         glLoadIdentity()
-        glTranslatef(0.0, 0.0, -6.1)
-        glRotatef(-18.0, 1.0, 0.0, 0.0)
-        glRotatef(self.phase * (1.0 if self.state == "thinking" else 0.34), 0.0, 0.0, 1.0)
+        t = self.clock
+        glTranslatef(0.0, math.sin(t * 1.3) * 0.035, -4.3)
 
-        pulse = 0.78 + 0.22 * math.sin(math.radians(self.phase * 3.0))
-        if self.state == "speaking":
-            pulse = 0.68 + 0.32 * abs(math.sin(math.radians(self.phase * 5.0)))
-        elif self.state == "listening":
-            pulse = 0.72 + 0.28 * abs(math.sin(math.radians(self.phase * 2.4)))
+        pulse = 0.5 + 0.5 * math.sin(t * (2.0 + 5.0 * self.energy))
+        self._glow(0.6, 2.35, 0.10 + 0.16 * self.energy + 0.05 * pulse)
 
-        self._draw_energy_halo(pulse)
+        # The whole assembly sways slightly, which makes the depth visible.
+        glRotatef(-16.0 + math.sin(t * 0.7) * 5.0, 1.0, 0.0, 0.0)
+        glRotatef(math.sin(t * 0.45) * 9.0, 0.0, 1.0, 0.0)
+
         if self.assembling:
             self._draw_assembly()
             return
 
-        # Outer armored housing and concentric machined rings.
-        self._torus(1.38, 0.105, (0.34, 0.12, 0.12, 1.0), 96, 14)
-        self._torus(1.23, 0.045, (0.72, 0.20, 0.16, 1.0), 96, 10)
-        self._torus(1.04, 0.085, (0.20, 0.075, 0.075, 1.0), 88, 12)
+        self._draw_hud(t)
+        self._draw_housing()
+        self._draw_coils(t, pulse)
+        self._draw_core(t, pulse)
+        self._draw_gyros(t)
+        self._draw_sparks(t)
+        if self.state in ("listening", "speaking"):
+            self._draw_waveform(t)
+        if self.state == "thinking":
+            self._draw_scanner()
 
-        # Segmented outer armor, rivets and radial supports.
-        glPushMatrix()
-        glRotatef(-self.phase * 0.55, 0.0, 0.0, 1.0)
-        for i in range(16):
-            glPushMatrix()
-            glRotatef(i * 22.5, 0.0, 0.0, 1.0)
-            self._box(1.39, 0.0, 0.0, 0.19, 0.13, 0.13, (0.38, 0.12, 0.11, 1.0))
-            self._box(1.16, 0.0, 0.0, 0.28, 0.045, 0.07, (0.78, 0.28, 0.20, 1.0))
-            glPopMatrix()
-        glPopMatrix()
+    def _normal_blend(self):
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
 
-        # Inner turbine rings rotate independently for a layered mechanical effect.
-        glPushMatrix()
-        glRotatef(self.phase * (1.8 if self.state == "thinking" else 0.65), 0.0, 0.0, 1.0)
-        self._torus(0.83, 0.075, (0.58, 0.16, 0.12, 1.0), 80, 12)
-        for i in range(12):
-            glPushMatrix()
-            glRotatef(i * 30.0, 0.0, 0.0, 1.0)
-            self._box(0.72, 0.0, 0.0, 0.23, 0.055, 0.10, (0.30, 0.085, 0.075, 1.0))
-            glPopMatrix()
-        glPopMatrix()
-
-        glPushMatrix()
-        glRotatef(-self.phase * 1.25, 0.0, 0.0, 1.0)
-        self._torus(0.57, 0.045, (0.82, 0.30, 0.20, 1.0), 72, 10)
-        self._draw_core(pulse)
-        glPopMatrix()
-
-        # Small fasteners around the faceplate.
-        self._draw_bolts()
-        self._draw_state_ripples(pulse)
-
-    def _draw_energy_halo(self, pulse):
+    def _light_on(self):
         glDisable(GL_LIGHTING)
-        color = {
-            "standby": (0.85, 0.035, 0.025),
-            "listening": (1.0, 0.12, 0.035),
-            "thinking": (0.72, 0.015, 0.025),
-            "speaking": (1.0, 0.28, 0.08),
-            "error": (0.55, 0.0, 0.015),
-        }.get(self.state, (0.85, 0.035, 0.025))
-        glLineWidth(3.0)
-        glColor4f(*color, 0.12 + 0.13 * pulse)
-        glBegin(GL_LINE_LOOP)
-        for i in range(100):
-            a = math.tau * i / 100
-            glVertex3f(math.cos(a) * (1.72 + pulse * 0.05), math.sin(a) * (1.72 + pulse * 0.05), -0.18)
-        glEnd()
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE, GL_ONE, GL_ONE_MINUS_SRC_ALPHA)
+        glDepthMask(GL_FALSE)
+
+    def _light_off(self):
+        glDepthMask(GL_TRUE)
+        self._normal_blend()
         glEnable(GL_LIGHTING)
 
-    def _draw_core(self, pulse):
-        glDisable(GL_LIGHTING)
-        # Recessed energy chamber.
-        glColor4f(0.18, 0.012, 0.018, 0.98)
-        self._disc(0.50, 48)
-        # Layered triangular emitter with a luminous hot-red edge.
-        for scale, alpha in ((0.47, 0.22), (0.39, 0.42), (0.30, 0.85)):
-            glColor4f(0.72 + 0.28 * pulse, 0.025, 0.015, alpha)
-            glBegin(GL_TRIANGLES)
-            for i in range(3):
-                a = math.radians(-90 + i * 120)
-                glVertex3f(math.cos(a) * scale, math.sin(a) * scale, 0.09 + (0.47 - scale) * 0.35)
+    def _tint(self, alpha, white=0.0):
+        r, g, b = self.color
+        glColor4f(r + (1 - r) * white, g + (1 - g) * white, b + (1 - b) * white, max(0.0, min(1.0, alpha)))
+
+    def _arc(self, inner, outer, start, sweep, alpha, z=0.0, white=0.0):
+        steps = max(2, int(sweep / 4))
+        self._tint(alpha, white)
+        glBegin(GL_QUAD_STRIP)
+        for i in range(steps + 1):
+            a = math.radians(start + sweep * i / steps)
+            glVertex3f(math.cos(a) * inner, math.sin(a) * inner, z)
+            glVertex3f(math.cos(a) * outer, math.sin(a) * outer, z)
+        glEnd()
+
+    def _glow(self, inner, outer, strength):
+        """Soft radial halo that fades to nothing at the edge."""
+        self._light_on()
+        glDisable(GL_DEPTH_TEST)
+        for near_radius, far_radius, near_alpha, far_alpha in (
+            (0.0, inner, strength * 1.6, strength), (inner, outer, strength, 0.0),
+        ):
+            glBegin(GL_QUAD_STRIP)
+            for i in range(73):
+                a = math.tau * i / 72
+                self._tint(near_alpha)
+                glVertex3f(math.cos(a) * near_radius, math.sin(a) * near_radius, 0.0)
+                self._tint(far_alpha)
+                glVertex3f(math.cos(a) * far_radius, math.sin(a) * far_radius, 0.0)
             glEnd()
-        glLineWidth(3.0)
-        glColor4f(1.0, 0.30, 0.16, 0.95)
-        glBegin(GL_LINE_LOOP)
+        glEnable(GL_DEPTH_TEST)
+        self._light_off()
+
+    def _draw_hud(self, t):
+        """Holographic tick ring and counter-rotating segmented arcs."""
+        self._light_on()
+        turn = self.phase
+        for i in range(72):
+            major = i % 6 == 0
+            self._arc(1.86 if major else 1.91, 1.97, i * 5 + turn, 1.4, 0.75 if major else 0.32, -0.25)
+        for start, sweep in ((0, 70), (110, 35), (175, 95), (300, 30)):
+            self._arc(2.08, 2.14, start - turn * 2, sweep, 0.55 + 0.3 * self.energy, -0.3)
         for i in range(3):
-            a = math.radians(-90 + i * 120)
-            glVertex3f(math.cos(a) * 0.47, math.sin(a) * 0.47, 0.27)
-        glEnd()
-        # Central plasma lens.
-        glColor4f(1.0, 0.16 + 0.18 * pulse, 0.055, 0.82 + 0.15 * pulse)
-        self._disc(0.19 + 0.025 * pulse, 40, z=0.30)
-        glColor4f(1.0, 0.48, 0.30, 0.98)
-        self._disc(0.075, 32, z=0.32)
-        glEnable(GL_LIGHTING)
+            self._arc(1.72, 1.745, i * 120 + turn * 3, 55, 0.8, -0.15, 0.25)
+        self._light_off()
 
-    def _draw_bolts(self):
-        glDisable(GL_LIGHTING)
-        for i in range(12):
-            a = math.tau * i / 12
-            x, y = math.cos(a) * 1.22, math.sin(a) * 1.22
-            glColor4f(0.92, 0.34, 0.22, 0.98)
-            self._disc(0.035, 10, x=x, y=y, z=0.10)
-            glColor4f(0.16, 0.025, 0.025, 1.0)
-            self._disc(0.012, 8, x=x, y=y, z=0.115)
-        glEnable(GL_LIGHTING)
+    def _draw_housing(self):
+        self._torus(1.50, 0.11, (0.26, 0.09, 0.10, 1.0), 96, 14)
+        self._torus(1.36, 0.035, (0.80, 0.30, 0.18, 1.0), 96, 8)
+        self._torus(0.74, 0.07, (0.30, 0.10, 0.11, 1.0), 80, 12)
+        for i in range(30):
+            glPushMatrix()
+            glRotatef(i * 12.0, 0.0, 0.0, 1.0)
+            self._box(1.50, 0.0, 0.08, 0.055, 0.04, 0.06, (0.55, 0.18, 0.14, 1.0))
+            glPopMatrix()
 
-    def _draw_state_ripples(self, pulse):
-        if self.state not in ("listening", "speaking"):
-            return
+    def _draw_coils(self, t, pulse):
+        """Ten wound coils with energy running around them."""
+        for i in range(10):
+            angle = i * 36.0
+            glPushMatrix()
+            glRotatef(angle, 0.0, 0.0, 1.0)
+            self._box(1.06, 0.0, 0.0, 0.22, 0.15, 0.10, (0.20, 0.10, 0.11, 1.0))
+            for j in range(5):
+                self._box(0.90 + j * 0.08, 0.0, 0.09, 0.018, 0.17, 0.035, (0.85, 0.42, 0.20, 1.0))
+            glPopMatrix()
+        self._light_on()
+        for i in range(10):
+            wave = 0.5 + 0.5 * math.sin(t * (2.0 + 4.0 * self.energy) - i * math.tau / 10)
+            self._arc(0.86, 1.28, i * 36 + 13, 10, 0.20 + 0.70 * wave, 0.06, 0.2 * wave)
+        self._arc(1.29, 1.33, 0, 360, 0.55 + 0.35 * pulse, 0.10, 0.2)
+        self._light_off()
+
+    def _draw_core(self, t, pulse):
         glDisable(GL_LIGHTING)
-        count = 3 if self.state == "speaking" else 1
-        for i in range(count):
-            radius = 1.55 + i * 0.12 + (1.0 - pulse) * 0.12
-            alpha = 0.20 + 0.30 * pulse
-            glColor4f(1.0, 0.12, 0.035, alpha)
+        glColor4f(0.10, 0.01, 0.02, 0.96)
+        self._disc(0.68, 64, z=0.02)
+        self._light_on()
+        for i in range(24):
+            self._arc(0.54, 0.66, i * 15 - self.phase * 2.5, 8, 0.45 + 0.3 * self.energy, 0.12)
+        # Two counter-rotating triangles form the emitter.
+        for direction, radius, z in ((1.0, 0.50, 0.18), (-1.6, 0.34, 0.24)):
+            glLineWidth(3.0)
+            self._tint(0.95, 0.35)
             glBegin(GL_LINE_LOOP)
-            for j in range(72):
-                a = math.tau * j / 72
-                glVertex3f(math.cos(a) * radius, math.sin(a) * radius, 0.05)
+            for i in range(3):
+                a = math.radians(-90 + i * 120 + self.phase * direction)
+                glVertex3f(math.cos(a) * radius, math.sin(a) * radius, z)
             glEnd()
-        glEnable(GL_LIGHTING)
+        for radius, alpha, white in ((0.40, 0.16, 0.0), (0.27, 0.30, 0.15), (0.17, 0.55, 0.45), (0.09, 0.95, 0.85)):
+            self._tint(alpha, white)
+            self._disc(radius * (0.92 + 0.14 * pulse * self.energy), 48, z=0.28)
+        self._light_off()
+
+    def _draw_gyros(self, t):
+        """Thin rings tumbling on separate axes, each carrying a bright node."""
+        speed = 14.0 + 80.0 * self.energy
+        rings = ((1.66, (1.0, 0.25, 0.0), 68.0), (1.60, (0.2, 1.0, 0.0), -54.0), (1.73, (1.0, -0.7, 0.3), 40.0))
+        for index, (radius, axis, tilt) in enumerate(rings):
+            glPushMatrix()
+            glRotatef(self.phase * (0.35 + 0.2 * index), 0.0, 0.0, 1.0)
+            glRotatef(tilt + math.sin(t * 0.5 + index) * 18.0, *axis)
+            self._light_on()
+            self._arc(radius - 0.012, radius + 0.012, 0, 360, 0.40)
+            node = t * speed * (1 if index % 2 == 0 else -1) + index * 120
+            direction = 1 if index % 2 == 0 else -1
+            for tail in range(8):
+                self._arc(radius - 0.03, radius + 0.03, node - direction * tail * 6, 6, 0.9 - tail * 0.11, 0.0, 0.5 if tail == 0 else 0.0)
+            self._light_off()
+            glPopMatrix()
+
+    def _draw_sparks(self, t):
+        self._light_on()
+        glPointSize(2.5)
+        glBegin(GL_POINTS)
+        for angle, start_radius, z, speed in self.particles[::2]:
+            a = angle + t * 0.18 * speed * (0.5 + self.energy)
+            radius = 1.55 + (start_radius - 2.0) * 0.42
+            self._tint((0.25 + 0.5 * self.energy) * (0.5 + 0.5 * math.sin(t * speed * 2 + angle * 7)), 0.3)
+            glVertex3f(math.cos(a) * radius, math.sin(a) * radius, z * 0.6)
+        glEnd()
+        self._light_off()
+
+    def _draw_waveform(self, t):
+        """Animated voice bars around the reactor while listening or speaking."""
+        self._light_on()
+        height = 0.30 if self.state == "speaking" else 0.14
+        for i in range(60):
+            level = abs(math.sin(t * 7.0 + i * 0.63) * math.sin(t * 3.1 - i * 0.29))
+            self._arc(1.99, 2.01 + height * level, i * 6, 2.6, 0.35 + 0.55 * level, -0.1, 0.15)
+        self._light_off()
+
+    def _draw_scanner(self):
+        self._light_on()
+        head = self.phase * 2.0
+        for i in range(24):
+            self._arc(0.76, 1.46, head - i * 4, 4, 0.34 * (1 - i / 24), 0.16, 0.2)
+        self._light_off()
 
     def _draw_assembly(self):
-        progress = self.assembly
-        ease = progress * progress * (3.0 - 2.0 * progress)
-        glDisable(GL_LIGHTING)
+        ease = self.assembly * self.assembly * (3.0 - 2.0 * self.assembly)
+        self._light_on()
         glPointSize(3.0)
         glBegin(GL_POINTS)
         for angle, start_radius, z, speed in self.particles:
-            a = angle + self.phase * 0.012 * speed
+            a = angle + self.clock * 1.4 * speed * (1.0 - ease)
             radius = start_radius * (1.0 - ease) + (0.72 + 0.55 * (start_radius / 3.7)) * ease
-            glColor4f(0.82 + 0.18 * progress, 0.045, 0.025, 0.35 + 0.65 * progress)
+            self._tint(0.35 + 0.65 * self.assembly, 0.25)
             glVertex3f(math.cos(a) * radius, math.sin(a) * radius, z * (1.0 - ease))
         glEnd()
-        glEnable(GL_LIGHTING)
+        for index, radius in enumerate((0.74, 1.04, 1.50, 1.97)):
+            self._arc(radius - 0.015, radius + 0.015, index * 90 + self.phase * 4, 360 * ease, 0.8 * ease)
+        self._light_off()
 
     def _torus(self, radius, tube, color, sides=72, rings=12):
         # Compile fixed mesh geometry once; each frame only submits a display-list call.
@@ -414,6 +487,7 @@ if __name__ == "__main__":
     fmt.setVersion(2, 1)
     fmt.setProfile(QSurfaceFormat.OpenGLContextProfile.CompatibilityProfile)
     fmt.setAlphaBufferSize(8)
+    fmt.setSamples(4)
     QSurfaceFormat.setDefaultFormat(fmt)
 
     app = QApplication(sys.argv)
