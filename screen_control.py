@@ -86,7 +86,7 @@ class ScreenController:
             raise ValueError("Text must be a non-empty string.")
         if len(text) > 4000:
             raise ValueError("Text is too long for a single approved typing action.")
-         pyautogui, _, _, pyperclip = self._desktop_modules()
+        pyautogui, _, _, pyperclip = self._desktop_modules()
         previous_clipboard = None
         try:
             previous_clipboard = pyperclip.paste()
