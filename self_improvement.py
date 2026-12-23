@@ -11,6 +11,7 @@ import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
+import os
 from pathlib import Path, PurePosixPath
 from typing import Callable
 
@@ -23,8 +24,9 @@ BACKUP_DIR = ".jarvis_backups"
 
 
 class SelfRepair:
-    def __init__(self, repository: str | Path, approval_callback: ApprovalCallback | None = None):
-        self.repository = Path(repository).expanduser().resolve()
+    def __init__(self, repository: str | Path | None = None, approval_callback: ApprovalCallback | None = None):
+        configured = repository or os.getenv("JARVIS_REPO_PATH") or Path(__file__).resolve().parent
+        self.repository = Path(configured).expanduser().resolve()
         self._approval_callback = approval_callback
         if not (self.repository / ".git").exists():
             raise ValueError(f"Not a Git working tree: {self.repository}")
