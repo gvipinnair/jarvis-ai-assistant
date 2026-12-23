@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import math
 import os
 import random
@@ -10,7 +11,10 @@ from pathlib import Path
 
 from PySide6.QtCore import QPoint, Qt, QSettings, QThread, QTimer
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtWidgets import (
+    QApplication, QMenu, QDialog, QLabel, QPlainTextEdit,
+    QVBoxLayout, QDialogButtonBox,
+)
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtGui import QSurfaceFormat
 from dotenv import load_dotenv
@@ -119,6 +123,8 @@ class ArcReactor(QOpenGLWidget):
             self.state = "listening"
         elif "error" in value or "fail" in value:
             self.state = "error"
+        elif "approval" in value:
+            self.state = "thinking"
         elif "sleep" in value or "standby" in value or "stopp" in value:
             self.state = "standby"
         self.update()
@@ -373,6 +379,7 @@ class ArcReactor(QOpenGLWidget):
         self.listener.moveToThread(self.listener_thread)
         self.listener_thread.started.connect(self.listener.run)
         self.listener.status_changed.connect(self.set_state)
+        self.listener.action_requested.connect(self.show_action_approval)
         self.listener.error.connect(self.on_error)
         self.listener.finished.connect(self.listener_thread.quit)
         self.listener.finished.connect(self.listener.deleteLater)
@@ -380,6 +387,49 @@ class ArcReactor(QOpenGLWidget):
         self.listener_thread.start()
         print("[JARVIS] Starting voice engine...")
         self.set_state("standby")
+
+    def show_action_approval(self, request_id, request):
+        """Display the exact proposed desktop/Git/code action before it can run."""
+        action = str(request.get("action", "unknown action"))
+        details = request.get("details", {})
+        dialog = QDialog(self)
+        dialog.setWindowTitle("JARVIS · Permission Required")
+        dialog.setModal(True)
+        dialog.setMinimumSize(620, 420)
+
+        layout = QVBoxLayout(dialog)
+        heading = QLabel(
+            f"<b>JARVIS is requesting permission:</b><br>{action.replace('_', ' ').title()}"
+        )
+        heading.setWordWrap(True)
+        layout.addWidget(heading)
+
+        warning = QLabel(
+            "Review the exact details below. Denying or closing this window cancels the action."
+        )
+        warning.setWordWrap(True)
+        layout.addWidget(warning)
+
+        details_view = QPlainTextEdit(dialog)
+        details_view.setReadOnly(True)
+        details_view.setPlainText(json.dumps(details, indent=2, ensure_ascii=False, default=str))
+        details_view.setLineWrapMode(QPlainTextEdit.LineWrapMode.NoWrap)
+        layout.addWidget(details_view)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Yes | QDialogButtonBox.StandardButton.No,
+            parent=dialog,
+        )
+        buttons.button(QDialogButtonBox.StandardButton.Yes).setText("Approve this action")
+        buttons.button(QDialogButtonBox.StandardButton.No).setText("Deny")
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        layout.addWidget(buttons)
+
+        approved = dialog.exec() == QDialog.DialogCode.Accepted
+        if self.listener is not None:
+            self.listener.resolve_action(request_id, approved)
+        print(f"[JARVIS] Permission {'approved' if approved else 'denied'}: {action}")
 
     def on_error(self, message):
         print(f"[JARVIS] {message}")
