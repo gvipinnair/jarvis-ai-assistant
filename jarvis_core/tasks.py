@@ -103,6 +103,19 @@ class TaskStore:
                 self._db.commit()
             return items
 
+    def release_due_reminders(self, reminder_ids: list[int]) -> None:
+        """Make claimed reminders eligible again if delivery to Gemini failed."""
+        ids = [int(item) for item in reminder_ids[:20]]
+        if not ids:
+            return
+        placeholders = ",".join("?" for _ in ids)
+        with self._lock:
+            self._db.execute(
+                f"UPDATE reminders SET notified_at=NULL WHERE status='pending' AND id IN ({placeholders})",
+                ids,
+            )
+            self._db.commit()
+
     def complete_reminder(self, reminder_id: int) -> bool:
         completed = datetime.now(timezone.utc).isoformat(timespec="seconds")
         with self._lock:
