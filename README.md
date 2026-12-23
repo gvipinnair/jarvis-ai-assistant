@@ -69,27 +69,29 @@ JARVIS starts the voice listener automatically. Say **Hey Jarvis**. Double-click
 
 ## Permission-gated desktop control and self-repair
 
-The \`screen_control.py\`, \`git_access.py\`, and \`self_improvement.py\` modules are a
-safety-first foundation for future JARVIS tools. They are intentionally separate
-from the real-time audio engine and are **not yet connected to voice commands or
-the desktop UI**.
+The \`screen_control.py\`, \`git_access.py\`, and \`self_improvement.py\` modules are
+connected to Gemini Live through a visible, per-action approval dialog in the
+desktop UI. They remain separate from the audio capture/playback implementation.
 
 - Screen capture, clicks, typing, and key presses require a visible dialog showing
   the exact action or text. Closing or denying the dialog cancels the operation.
 - Screenshots and source files are shared with Gemini only after a separate dialog
   explicitly approves that data transfer.
-- Git status, branch, diff, and recent commit inspection are read-only. Fetch,
-  pull, commit, and push each require a separate approval callback.
-- Git authentication uses the user's existing Git Credential Manager setup.
+- Screen text entry uses the local clipboard for Unicode support and restores the
+  previous clipboard contents after pasting.
+- Git status is read-only. Staging, pulling, committing, and pushing each require
+  separate approval. Git pushes are normal pushes only; force-push is not exposed.
+- Git authentication uses the user's existing Windows Git Credential Manager.
   Never put a GitHub password or personal access token in \`.env\` or source code.
-- Self-repair accepts unified patches only, rejects protected paths, checks the
-  patch before applying it, and creates local backups under \`.jarvis_backups/\`.
-  Applying a patch, rolling it back, and running project checks require approval.
-- JARVIS does not run arbitrary shell commands or push code automatically.
+- Self-repair can inspect tracked source/documentation files (with approval), accept
+  unified patches only, reject protected paths, validate patches, and create local
+  backups under \`.jarvis_backups/\`. Applying a patch, rolling it back, and running
+  project checks each require separate approval.
+- JARVIS does not run arbitrary shell commands. The user must separately approve
+  each file read, patch, test run, Git write, and screen action.
 
-Run the dependency-light safety checks with `python -m unittest discover -s tests`.
+Run the safety checks with \`python -m unittest discover -s tests\`.
 
-The voice assistant can now request these tools through Gemini Live. Gmail/WhatsApp
-provider integrations, window/app discovery, and richer multi-window navigation
-remain future work; the current screen tools use screenshots and approved mouse/
-keyboard actions.
+Gmail/WhatsApp provider integrations, richer window discovery, and app-specific
+navigation remain future work. The current screen tools use approved screenshots
+and mouse/keyboard actions; they do not yet have direct Gmail or WhatsApp APIs.
