@@ -11,9 +11,11 @@ from pathlib import Path
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt, QThread, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from dotenv import load_dotenv
 
-from ai_engine import OpenAIWorker
-from voice_engine import VoiceWorker
+load_dotenv()
+
+from realtime_voice_engine import RealtimeVoiceWorker
 
 ROOT = Path(__file__).resolve().parent
 REACTOR_IMAGE = ROOT / "assets" / "arc_reactor.png"
@@ -44,8 +46,6 @@ class ArcReactor(QWidget):
         self.drag_offset = None
         self.listener = None
         self.listener_thread = None
-        self.brain = None
-        self.brain_thread = None
         self.closing = False
 
         settings = QSettings("Vipin", "JARVIS")
@@ -95,7 +95,6 @@ class ArcReactor(QWidget):
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
         center = QPointF(self.width() / 2, self.height() / 2)
-        radius = 88.0
         glow = {
             "standby": QColor(35, 150, 255, 65),
             "listening": QColor(30, 205, 255, 105),
@@ -122,7 +121,6 @@ class ArcReactor(QWidget):
             self.draw_missing_asset(p, center)
             return
 
-        # Keep the original approved image intact; rotate it only during thinking.
         p.save()
         p.translate(center)
         if self.state == "thinking":
@@ -133,21 +131,18 @@ class ArcReactor(QWidget):
         p.restore()
 
         if self.state == "speaking":
-            # Voice-output glow: animated concentric light pulses around the unchanged image.
             for i in range(3):
                 alpha = int(105 * (0.45 + 0.55 * math.sin(math.radians(self.phase * 2 + i * 120)) ** 2))
                 c = QColor(65, 210, 255, alpha)
                 p.setBrush(Qt.BrushStyle.NoBrush)
                 p.setPen(QPen(c, 2.0))
-                r = 94 + i * 5
-                p.drawEllipse(QPointF(center), r, r)
+                p.drawEllipse(QPointF(center), 94 + i * 5, 94 + i * 5)
         elif self.state == "listening":
             p.setBrush(Qt.BrushStyle.NoBrush)
             p.setPen(QPen(QColor(70, 215, 255, int(100 + 70 * pulse)), 2))
             p.drawEllipse(QPointF(center), 96, 96)
 
     def draw_assembly(self, p, center):
-        # Fragments travel from screen-edge directions into the reactor's silhouette.
         progress = self.assembly
         ease = progress * progress * (3.0 - 2.0 * progress)
         p.save()
@@ -178,7 +173,7 @@ class ArcReactor(QWidget):
         p.setBrush(QColor(5, 20, 35, 180))
         p.drawEllipse(center, 72, 72)
         p.setPen(QColor(220, 245, 255))
-        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "ADD\nassets/arc_reactor.png")
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "ADD\\nassets/arc_reactor.png")
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -214,46 +209,28 @@ class ArcReactor(QWidget):
     def start_listener(self):
         if self.listener_thread is not None or self.closing:
             return
-        self.brain_thread = QThread(self)
-        self.brain = OpenAIWorker()
-        self.brain.moveToThread(self.brain_thread)
-        self.brain_thread.started.connect(self.brain.initialize)
-        self.brain.status_changed.connect(self.set_state)
-        self.brain.response_ready.connect(self.on_answer)
-        self.brain.error.connect(self.on_error)
-        self.brain_thread.finished.connect(self.brain.deleteLater)
-        self.brain_thread.start()
 
         self.listener_thread = QThread(self)
-        self.listener = VoiceWorker(
+        self.listener = RealtimeVoiceWorker(
             device_index=int(os.getenv("JARVIS_MIC_DEVICE", "1")),
-            model_size=os.getenv("WHISPER_MODEL", "base"),
             idle_sleep_seconds=int(os.getenv("JARVIS_IDLE_SLEEP_SECONDS", "300")),
             wake_word=os.getenv("JARVIS_WAKE_WORD", "jarvis"),
+            model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-2.1"),
+            voice=os.getenv("JARVIS_REALTIME_VOICE", "shimmer"),
         )
         self.listener.moveToThread(self.listener_thread)
         self.listener_thread.started.connect(self.listener.run)
         self.listener.status_changed.connect(self.set_state)
-        self.listener.transcript_ready.connect(self.brain.submit)
-        self.listener.woke_up.connect(lambda: self.set_state("listening"))
-        self.listener.went_to_sleep.connect(lambda: self.set_state("standby"))
         self.listener.error.connect(self.on_error)
         self.listener.finished.connect(self.listener_thread.quit)
         self.listener.finished.connect(self.listener.deleteLater)
         self.listener_thread.finished.connect(self.listener_stopped)
         self.listener_thread.start()
-        self.set_state("listening")
-
-    def on_answer(self, answer):
-        self.set_state("speaking")
-        if self.listener is not None:
-            self.listener.queue_speech(answer)
+        self.set_state("thinking")
 
     def on_error(self, message):
         print(f"[JARVIS] {message}")
         self.set_state("error")
-        if self.listener is not None:
-            self.listener.cancel_ai_request(message)
 
     def listener_stopped(self):
         self.listener_thread = None
@@ -267,13 +244,6 @@ class ArcReactor(QWidget):
         if self.listener_thread is not None:
             self.listener_thread.quit()
             if not self.listener_thread.wait(12000):
-                event.ignore()
-                return
-        if self.brain is not None:
-            self.brain.stop()
-        if self.brain_thread is not None:
-            self.brain_thread.quit()
-            if not self.brain_thread.wait(35000):
                 event.ignore()
                 return
         event.accept()
