@@ -94,7 +94,7 @@ class SelfRepair:
         if check.returncode:
             raise RuntimeError("Git rejected the patch during validation.")
 
-        self._authorize("apply_code_patch", {"files": paths, "patch_bytes": len(patch.encode("utf-8"))})
+        self._authorize("apply_code_patch", {"files": paths, "patch": patch, "patch_bytes": len(patch.encode("utf-8"))})
         stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         backup_root = self.repository / BACKUP_DIR / stamp
         backup_root.mkdir(parents=True, exist_ok=False)
