@@ -2,7 +2,7 @@
 
 No screen capture or input action is permitted unless the caller supplies an
 approval callback and that callback explicitly returns True for that action.
-This module is intentionally not wired into the voice loop yet.
+The realtime voice worker invokes this module only through visible, per-action approval.
 """
 from __future__ import annotations
 
