@@ -9,7 +9,7 @@ import asyncio
 import os
 import threading
 import time
-from collections import deque
+from collections import deque\nimport numpy as np
 
 from PySide6.QtCore import QObject, Signal
 
@@ -131,7 +131,7 @@ class _StopRequested(Exception):\n    """Internal signal used to shut down the a
                         )
                         if not self._active.is_set():
                             pre_roll.append(pcm)
-                            prediction = await asyncio.to_thread(wake_model.predict, pcm)
+                            prediction = await asyncio.to_thread(\n                                wake_model.predict,\n                                np.frombuffer(pcm, dtype=np.int16),\n                            )
                             score = max(prediction.values()) if prediction else 0.0
                             if score >= float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.55")):
                                 self._active.set()
