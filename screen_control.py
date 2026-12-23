@@ -10,6 +10,7 @@ import os
 import shutil
 import subprocess
 import webbrowser
+from pathlib import Path
 from urllib.parse import urlparse
 from typing import Callable, Iterable
 
@@ -52,16 +53,14 @@ class ScreenController:
         return pyautogui, mss, Image, pyperclip
 
     def capture_screen(self) -> bytes:
-        """Capture the primary display for the current user-requested task."""
-        _, mss, Image, _ = self._desktop_modules()
+        """Capture the screen using the same coordinate space as PyAutoGUI clicks."""
+        pyautogui, _, _, _ = self._desktop_modules()
         import io
 
-        with mss.mss() as capture:
-            shot = capture.grab(capture.monitors[1])
-            image = Image.frombytes("RGB", shot.size, shot.rgb)
-            output = io.BytesIO()
-            image.save(output, format="PNG")
-            return output.getvalue()
+        screenshot = pyautogui.screenshot()
+        output = io.BytesIO()
+        screenshot.save(output, format="PNG")
+        return output.getvalue()
 
     def click(self, x: int, y: int, button: str = "left", consequential: bool = False) -> None:
         """Click a visible coordinate; confirm only consequential actions."""
@@ -163,12 +162,37 @@ class ScreenController:
         executable = commands.get(name)
         if not executable:
             raise ValueError("App is not in the JARVIS launch allowlist.")
+
         resolved = shutil.which(executable)
+        if not resolved and os.name == "nt" and name in {"chrome", "google chrome"}:
+            candidates = [
+                Path(os.environ.get("PROGRAMFILES", r"C:\Program Files")) / "Google/Chrome/Application/chrome.exe",
+                Path(os.environ.get("PROGRAMFILES(X86)", r"C:\Program Files (x86)")) / "Google/Chrome/Application/chrome.exe",
+                Path(os.environ.get("LOCALAPPDATA", "")) / "Google/Chrome/Application/chrome.exe",
+            ]
+            resolved = next((str(path) for path in candidates if path.is_file()), None)
+            if not resolved:
+                try:
+                    import winreg
+                    for hive in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+                        try:
+                            with winreg.OpenKey(hive, r"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\chrome.exe") as key:
+                                candidate, _ = winreg.QueryValueEx(key, None)
+                            if Path(candidate).is_file():
+                                resolved = candidate
+                                break
+                        except OSError:
+                            continue
+                except ImportError:
+                    pass
         if not resolved and os.name == "nt" and executable.lower().endswith(".exe"):
             resolved = executable
         if not resolved:
-            raise ScreenControlError(f"{name} is not installed or not available on PATH.")
-        subprocess.Popen([resolved], shell=False, close_fds=True)
+            raise ScreenControlError(f"{name} was not found. Check that it is installed.")
+        try:
+            subprocess.Popen([resolved], shell=False, close_fds=True)
+        except OSError as exc:
+            raise ScreenControlError(f"Windows could not launch {name}: {exc}") from exc
         return f"Opened {name}."
 
     def open_url(self, url: str) -> str:
