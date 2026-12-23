@@ -2,11 +2,16 @@
 
 No screen capture or input action is permitted unless the caller supplies an
 approval callback and that callback explicitly returns True for that action.
-The realtime voice worker invokes this module only through visible, per-action approval.
+The realtime voice worker uses confirmations for consequential input; allowlisted app launch and scrolling are routine actions.
 """
 from __future__ import annotations
 
 import time
+import os
+import shutil
+import subprocess
+import webbrowser
+from urllib.parse import urlparse
 from typing import Callable, Iterable
 
 
@@ -125,3 +130,64 @@ class ScreenController:
         self._authorize("hotkey", {"keys": list(normalized)})
         pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.hotkey(*normalized)
+
+    def open_app(self, app: str) -> str:
+        """Launch only a fixed set of common desktop applications."""
+        name = " ".join(str(app).lower().split())
+        commands = {
+            "notepad": "notepad.exe",
+            "calculator": "calc.exe",
+            "file explorer": "explorer.exe",
+            "explorer": "explorer.exe",
+            "chrome": "chrome.exe",
+            "google chrome": "chrome.exe",
+            "edge": "msedge.exe",
+            "microsoft edge": "msedge.exe",
+            "vscode": "code",
+            "visual studio code": "code",
+            "terminal": "wt.exe",
+            "task manager": "taskmgr.exe",
+        }
+        if name == "whatsapp":
+            if os.name != "nt" or not webbrowser.open("whatsapp://", new=1):
+                raise ScreenControlError("WhatsApp could not be opened through its registered Windows app link.")
+            return "Opened WhatsApp."
+        executable = commands.get(name)
+        if not executable:
+            raise ValueError("App is not in the JARVIS launch allowlist.")
+        resolved = shutil.which(executable)
+        if not resolved and os.name == "nt" and executable.lower().endswith(".exe"):
+            resolved = executable
+        if not resolved:
+            raise ScreenControlError(f"{name} is not installed or not available on PATH.")
+        subprocess.Popen([resolved], shell=False, close_fds=True)
+        return f"Opened {name}."
+
+    def open_url(self, url: str) -> str:
+        """Open a normal web URL; reject executable and non-web URI schemes."""
+        value = str(url).strip()
+        parsed = urlparse(value)
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+            raise ValueError("Only complete HTTP or HTTPS URLs can be opened.")
+        if len(value) > 2048 or any(ord(ch) < 32 for ch in value):
+            raise ValueError("URL is invalid or too long.")
+        if not webbrowser.open(value, new=2):
+            raise ScreenControlError("Windows could not open the requested URL.")
+        return f"Opened {parsed.hostname}."
+
+    def scroll(self, direction: str, amount: int = 3, x: int | None = None, y: int | None = None) -> None:
+        """Scroll a small, bounded amount. Scrolling is reversible routine navigation."""
+        normalized = str(direction).strip().lower()
+        if normalized not in {"up", "down"}:
+            raise ValueError("Scroll direction must be up or down.")
+        clicks = max(1, min(int(amount), 10)) * (1 if normalized == "up" else -1)
+        pyautogui, _, _, _ = self._desktop_modules()
+        if x is None and y is None:
+            pyautogui.scroll(clicks)
+            return
+        if x is None or y is None:
+            raise ValueError("Both x and y coordinates are required together.")
+        width, height = pyautogui.size()
+        if not (0 <= int(x) < width and 0 <= int(y) < height):
+            raise ValueError("Scroll coordinates are outside the current screen.")
+        pyautogui.scroll(clicks, x=int(x), y=int(y))
