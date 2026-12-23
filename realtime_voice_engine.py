@@ -1,7 +1,7 @@
-"""Gemini Live speech-to-speech engine for the JARVIS desktop companion.
+"""Gemini Live speech-to-speech engine with local wake-word gating.
 
-Uses Google's official Gen AI SDK over the v1beta Live API. Audio input is
-16 kHz PCM and generated audio is 24 kHz PCM.
+Microphone audio is processed locally by openWakeWord while JARVIS is asleep.
+Audio is sent to Gemini only after the local "Hey Jarvis" detector activates.
 """
 from __future__ import annotations
 
@@ -9,6 +9,7 @@ import asyncio
 import os
 import threading
 import time
+from collections import deque
 
 from PySide6.QtCore import QObject, Signal
 
@@ -21,20 +22,8 @@ Use a warm, feminine-sounding, friendly and confident speaking style. Sound
 conversational, not like a formal announcer. Use natural rhythm and concise spoken
 answers. Avoid markdown, lists and headings unless the user asks for them.
 Keep most voice answers to one or two sentences.
-
-Wake behavior is important: while in standby, do not answer background speech,
-media, or conversation. Only activate when the user clearly says "Hey Jarvis"
-or "Jarvis". If the user says the wake word and a question in the same utterance,
-answer that question naturally. After activation, continue the conversation
-without requiring the wake word again. If there has been no user speech for five
-minutes, return to standby and wait for the wake word again.
-
 You are a desktop assistant but do not claim to control apps, files, or the
 computer unless that capability is actually connected and has confirmed success."""
-
-
-class _StopRequested(Exception):
-    """Internal TaskGroup cancellation used for a clean worker shutdown."""
 
 
 class RealtimeVoiceWorker(QObject):
@@ -48,34 +37,24 @@ class RealtimeVoiceWorker(QObject):
     INPUT_RATE = 16000
     OUTPUT_RATE = 24000
     CHANNELS = 1
-    CHUNK_FRAMES = 1024
+    CHUNK_FRAMES = 1280  # 80 ms, required by openWakeWord at 16 kHz
 
-    def __init__(
-        self,
-        device_index=1,
-        idle_sleep_seconds=300,
-        wake_word="jarvis",
-        model=None,
-        voice=None,
-    ):
+    def __init__(self, device_index=1, idle_sleep_seconds=300,
+                 wake_word="jarvis", model=None, voice=None):
         super().__init__()
         self.device_index = int(device_index)
         self.idle_sleep_seconds = int(idle_sleep_seconds)
         self.wake_word = (wake_word or "jarvis").lower().strip()
         self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-4-live").strip()
-        self.voice = voice or os.getenv("JARVIS_LIVE_VOICE", "Zephyr").strip()
+        self.voice = voice or os.getenv("JARVIS_LIVE_VOICE", "Aoede").strip()
         self._stop_event = threading.Event()
-        self._active = False
+        self._active = threading.Event()
         self._last_activity = 0.0
         self._session = None
 
     def stop(self):
         self._stop_event.set()
         self.status_changed.emit("STOPPING")
-
-    def _contains_wake_word(self, text):
-        words = "".join(ch.lower() if ch.isalnum() else " " for ch in text).split()
-        return self.wake_word in words or "jarvis" in words
 
     def run(self):
         try:
@@ -91,25 +70,18 @@ class RealtimeVoiceWorker(QObject):
     async def _run_live(self):
         api_key = os.getenv("GEMINI_API_KEY", "").strip()
         if not api_key:
-            raise RuntimeError(
-                "GEMINI_API_KEY is missing. Add your Google AI Studio key to .env."
-            )
+            raise RuntimeError("GEMINI_API_KEY is missing. Add your Google AI Studio key to .env.")
 
         try:
             import pyaudio
             from google import genai
+            from openwakeword.model import Model as WakeWordModel
         except ImportError as exc:
-            raise RuntimeError(
-                "Missing dependency. Run: pip install -r requirements.txt"
-            ) from exc
+            raise RuntimeError("Missing dependency. Run: pip install -r requirements.txt") from exc
 
-        client = genai.Client(
-            api_key=api_key,
-            http_options={"api_version": "v1beta"},
-        )
+        client = genai.Client(api_key=api_key, http_options={"api_version": "v1beta"})
         audio = pyaudio.PyAudio()
-        input_stream = None
-        output_stream = None
+        input_stream = output_stream = None
 
         config = {
             "response_modalities": ["AUDIO"],
@@ -121,155 +93,145 @@ class RealtimeVoiceWorker(QObject):
             },
             "input_audio_transcription": {},
             "output_audio_transcription": {},
-            # Do not let automatic VAD trigger an answer before the local wake gate.
-            "realtime_input_config": {
-                "automatic_activity_detection": {
-                    "disabled": True,
-                }
-            },
         }
 
         try:
-            self.status_changed.emit(f"CONNECTING TO GEMINI LIVE · {self.model}")
+            self.status_changed.emit("LOADING LOCAL WAKE-WORD MODEL")
+            wake_model = await asyncio.to_thread(
+                WakeWordModel,
+                wakeword_models=["hey_jarvis"],
+                inference_framework="onnx",
+            )
             input_stream = await asyncio.to_thread(
-                audio.open,
-                format=pyaudio.paInt16,
-                channels=self.CHANNELS,
-                rate=self.INPUT_RATE,
-                input=True,
+                audio.open, format=pyaudio.paInt16, channels=1,
+                rate=self.INPUT_RATE, input=True,
                 input_device_index=self.device_index,
                 frames_per_buffer=self.CHUNK_FRAMES,
             )
             output_stream = await asyncio.to_thread(
-                audio.open,
-                format=pyaudio.paInt16,
-                channels=self.CHANNELS,
-                rate=self.OUTPUT_RATE,
-                output=True,
-                frames_per_buffer=self.CHUNK_FRAMES,
+                audio.open, format=pyaudio.paInt16, channels=1,
+                rate=self.OUTPUT_RATE, output=True,
+                frames_per_buffer=1024,
             )
 
-            async with client.aio.live.connect(
-                model=self.model,
-                config=config,
-            ) as session:
+            async with client.aio.live.connect(model=self.model, config=config) as session:
                 self._session = session
-                self._active = False
-                self._last_activity = time.monotonic()
-                self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
-
-                mic_queue = asyncio.Queue(maxsize=8)
+                mic_queue = asyncio.Queue(maxsize=12)
                 speaker_queue = asyncio.Queue()
+                pre_roll = deque(maxlen=12)  # retain up to 960 ms around wake phrase
+                self._last_activity = time.monotonic()
+                self._active.clear()
+                self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
 
                 async def capture_microphone():
                     while not self._stop_event.is_set():
                         pcm = await asyncio.to_thread(
-                            input_stream.read,
-                            self.CHUNK_FRAMES,
+                            input_stream.read, self.CHUNK_FRAMES,
                             exception_on_overflow=False,
                         )
-                        if mic_queue.full():
-                            try:
-                                mic_queue.get_nowait()
-                            except asyncio.QueueEmpty:
-                                pass
-                        await mic_queue.put({
-                            "data": pcm,
-                            "mime_type": "audio/pcm",
-                        })
+                        if not self._active.is_set():
+                            pre_roll.append(pcm)
+                            prediction = await asyncio.to_thread(wake_model.predict, pcm)
+                            score = max(prediction.values()) if prediction else 0.0
+                            if score >= float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.55")):
+                                self._active.set()
+                                self._last_activity = time.monotonic()
+                                self.status_changed.emit("LISTENING")
+                                for old_pcm in list(pre_roll):
+                                    await mic_queue.put({"data": old_pcm, "mime_type": "audio/pcm"})
+                                pre_roll.clear()
+                        else:
+                            if mic_queue.full():
+                                try:
+                                    mic_queue.get_nowait()
+                                except asyncio.QueueEmpty:
+                                    pass
+                            await mic_queue.put({"data": pcm, "mime_type": "audio/pcm"})
 
                 async def send_microphone():
                     while not self._stop_event.is_set():
                         packet = await mic_queue.get()
-                        if self._active:
+                        if self._active.is_set():
                             await session.send_realtime_input(audio=packet)
 
                 async def receive_gemini():
                     while not self._stop_event.is_set():
                         async for response in session.receive():
-                            server_content = response.server_content
-                            if server_content is None:
+                            content = response.server_content
+                            if content is None:
                                 continue
-
-                            input_text = getattr(
-                                server_content, "input_transcription", None
-                            )
-                            if input_text and getattr(input_text, "text", None):
-                                transcript = input_text.text.strip()
+                            incoming = getattr(content, "input_transcription", None)
+                            if incoming and getattr(incoming, "text", None):
+                                transcript = incoming.text.strip()
                                 if transcript:
                                     self.transcript_ready.emit(transcript)
-                                    now = time.monotonic()
-                                    if not self._active:
-                                        if self._contains_wake_word(transcript):
-                                            self._active = True
-                                            self._last_activity = now
-                                            self.status_changed.emit("LISTENING")
-                                    else:
-                                        self._last_activity = now
-                                        self.status_changed.emit("THINKING")
-
-                            if getattr(server_content, "interrupted", False):
+                                    self._last_activity = time.monotonic()
+                                    self.status_changed.emit("THINKING")
+                            if getattr(content, "interrupted", False):
                                 while not speaker_queue.empty():
                                     try:
                                         speaker_queue.get_nowait()
                                     except asyncio.QueueEmpty:
                                         break
-
-                            model_turn = getattr(server_content, "model_turn", None)
+                            model_turn = getattr(content, "model_turn", None)
                             if model_turn:
                                 for part in model_turn.parts:
-                                    inline_data = getattr(part, "inline_data", None)
-                                    if inline_data and isinstance(inline_data.data, bytes):
-                                        if self._active:
-                                            await speaker_queue.put(inline_data.data)
-
-                            output_text = getattr(
-                                server_content, "output_transcription", None
-                            )
-                            if output_text and getattr(output_text, "text", None):
-                                # Text is emitted for optional UI/debug consumers.
-                                self.transcript_ready.emit(output_text.text.strip())
+                                    data = getattr(part, "inline_data", None)
+                                    if data and isinstance(data.data, bytes):
+                                        await speaker_queue.put(data.data)
+                            outgoing = getattr(content, "output_transcription", None)
+                            if outgoing and getattr(outgoing, "text", None):
+                                self.transcript_ready.emit(outgoing.text.strip())
 
                 async def play_speaker():
                     while not self._stop_event.is_set():
                         pcm = await speaker_queue.get()
-                        if self._active:
+                        if self._active.is_set():
                             self.status_changed.emit("JARVIS SPEAKING")
                             await asyncio.to_thread(output_stream.write, pcm)
-                            if self._active:
+                            if self._active.is_set():
                                 self.status_changed.emit("LISTENING")
 
                 async def monitor_idle():
                     while not self._stop_event.is_set():
                         await asyncio.sleep(0.25)
-                        if (
-                            self._active
-                            and time.monotonic() - self._last_activity
-                            >= self.idle_sleep_seconds
-                        ):
-                            self._active = False
+                        if (self._active.is_set() and
+                                time.monotonic() - self._last_activity >= self.idle_sleep_seconds):
+                            self._active.clear()
+                            pre_roll.clear()
                             while not speaker_queue.empty():
                                 try:
                                     speaker_queue.get_nowait()
                                 except asyncio.QueueEmpty:
                                     break
+                            while not mic_queue.empty():
+                                try:
+                                    mic_queue.get_nowait()
+                                except asyncio.QueueEmpty:
+                                    break
+                            wake_model.reset()
                             self.status_changed.emit('SLEEP MODE · SAY "HEY JARVIS"')
 
                 async def stop_watcher():
                     while not self._stop_event.is_set():
                         await asyncio.sleep(0.1)
-                    raise _StopRequested()
+                    raise asyncio.CancelledError()
 
-                try:
-                    async with asyncio.TaskGroup() as tasks:
-                        tasks.create_task(capture_microphone())
-                        tasks.create_task(send_microphone())
-                        tasks.create_task(receive_gemini())
-                        tasks.create_task(play_speaker())
-                        tasks.create_task(monitor_idle())
-                        tasks.create_task(stop_watcher())
-                except* _StopRequested:
-                    pass
+                tasks = [
+                    asyncio.create_task(capture_microphone()),
+                    asyncio.create_task(send_microphone()),
+                    asyncio.create_task(receive_gemini()),
+                    asyncio.create_task(play_speaker()),
+                    asyncio.create_task(monitor_idle()),
+                    asyncio.create_task(stop_watcher()),
+                ]
+                done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
+                for task in pending:
+                    task.cancel()
+                await asyncio.gather(*pending, return_exceptions=True)
+                for task in done:
+                    if not task.cancelled() and task.exception():
+                        raise task.exception()
         finally:
             self._session = None
             for stream in (input_stream, output_stream):
