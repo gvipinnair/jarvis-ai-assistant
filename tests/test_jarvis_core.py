@@ -13,7 +13,9 @@ class MemoryStoreTests(unittest.TestCase):
     def test_remember_recall_and_conversation_context(self):
         with tempfile.TemporaryDirectory() as folder:
             store = MemoryStore(Path(folder) / "memory.sqlite3")
-            store.remember("Prefers concise voice answers", "preference", "voice")
+            first_id = store.remember("Prefers concise voice answers", "preference", "voice")
+            duplicate_id = store.remember("Prefers concise voice answers", "preference", "voice")
+            self.assertEqual(first_id, duplicate_id)
             self.assertEqual(len(store.recall("voice answers")), 1)
             store.log_turn("user", "Please remember my preference.")
             self.assertIn("Please remember", store.prompt_context())
@@ -29,6 +31,22 @@ class TaskStoreTests(unittest.TestCase):
             self.assertEqual(len(store.list_reminders()), 1)
             self.assertTrue(store.complete_reminder(item["id"]))
             self.assertEqual(store.list_reminders(), [])
+            store.close()
+
+
+    def test_due_reminder_is_claimed_only_once(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = TaskStore(Path(folder) / "memory.sqlite3")
+            now = datetime.now(timezone.utc).isoformat()
+            past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+            with store._lock:
+                store._db.execute(
+                    "INSERT INTO reminders(title,due_at,created_at) VALUES(?,?,?)",
+                    ("Check the server", past, now),
+                )
+                store._db.commit()
+            self.assertEqual(len(store.claim_due_reminders()), 1)
+            self.assertEqual(store.claim_due_reminders(), [])
             store.close()
 
     def test_rejects_timezone_naive_reminder(self):
