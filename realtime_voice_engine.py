@@ -63,7 +63,7 @@ class RealtimeVoiceWorker(QObject):
         self.idle_sleep_seconds = int(idle_sleep_seconds)
         self.wake_word = (wake_word or "jarvis").lower().strip()
         self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-4-live").strip()
-        self.voice = voice or os.getenv("JARVIS_LIVE_VOICE", "Aoede").strip()
+        self.voice = voice or os.getenv("JARVIS_LIVE_VOICE", "Zephyr").strip()
         self._stop_event = threading.Event()
         self._active = False
         self._last_activity = 0.0
@@ -121,6 +121,12 @@ class RealtimeVoiceWorker(QObject):
             },
             "input_audio_transcription": {},
             "output_audio_transcription": {},
+            # Do not let automatic VAD trigger an answer before the local wake gate.
+            "realtime_input_config": {
+                "automatic_activity_detection": {
+                    "disabled": True,
+                }
+            },
         }
 
         try:
@@ -175,7 +181,8 @@ class RealtimeVoiceWorker(QObject):
                 async def send_microphone():
                     while not self._stop_event.is_set():
                         packet = await mic_queue.get()
-                        await session.send_realtime_input(audio=packet)
+                        if self._active:
+                            await session.send_realtime_input(audio=packet)
 
                 async def receive_gemini():
                     while not self._stop_event.is_set():
