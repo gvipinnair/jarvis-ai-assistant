@@ -207,43 +207,46 @@ class RealtimeVoiceWorker(QObject):
                                     if data and isinstance(data.data, (bytes, bytearray)):
                                         print(f"[JARVIS] Gemini audio received: {len(data.data)} bytes ({getattr(data, 'mime_type', 'unknown format')}).")
                                         await speaker_queue.put(bytes(data.data))
+                            # A turn boundary is the only safe point to flush a
+                            # short final PCM tail. Never flush just because the
+                            # network paused briefly between audio packets.
+                            if getattr(content, "turn_complete", False):
+                                await speaker_queue.put(None)
                             outgoing = getattr(content, "output_transcription", None)
                             if outgoing and getattr(outgoing, "text", None):
                                 print(f"[JARVIS] Gemini reply: {outgoing.text.strip()}")
                                 self.transcript_ready.emit(outgoing.text.strip())
 
                 async def play_speaker():
-                    # Gemini may deliver uneven audio packet sizes. Buffer into
-                    # consistent 40 ms PCM frames to prevent speaker underruns.
+                    # Gemini audio packets are network chunks, not playback
+                    # frames. Keep accumulating until a complete 40 ms PCM
+                    # frame is available; network jitter must not create gaps.
                     frame_bytes = int(self.OUTPUT_RATE * 0.04) * 2
                     while not self._stop_event.is_set():
-                        timed_out = False
-                        try:
-                            chunk = await asyncio.wait_for(speaker_queue.get(), timeout=0.04)
-                            speaker_buffer.extend(chunk)
-                        except asyncio.TimeoutError:
-                            timed_out = True
+                        item = await speaker_queue.get()
 
                         if not self._active.is_set():
                             speaker_buffer.clear()
                             continue
 
+                        if item is None:
+                            # End-of-turn: pad only the final few samples so
+                            # PortAudio receives a regular frame, then reset.
+                            if speaker_buffer:
+                                tail = bytes(speaker_buffer)
+                                speaker_buffer.clear()
+                                tail = tail.ljust(frame_bytes, b"\\x00")
+                                self.status_changed.emit("JARVIS SPEAKING")
+                                await asyncio.to_thread(output_stream.write, tail)
+                            self.status_changed.emit("LISTENING")
+                            continue
+
+                        speaker_buffer.extend(item)
                         while len(speaker_buffer) >= frame_bytes:
                             pcm = bytes(speaker_buffer[:frame_bytes])
                             del speaker_buffer[:frame_bytes]
                             self.status_changed.emit("JARVIS SPEAKING")
-                            print(f"[JARVIS] Playing audio frame: {len(pcm)} bytes.")
                             await asyncio.to_thread(output_stream.write, pcm)
-
-                        # Flush a final short packet after a brief quiet gap.
-                        if timed_out and speaker_buffer:
-                            pcm = bytes(speaker_buffer)
-                            speaker_buffer.clear()
-                            self.status_changed.emit("JARVIS SPEAKING")
-                            await asyncio.to_thread(output_stream.write, pcm)
-
-                        if self._active.is_set() and speaker_queue.empty() and not speaker_buffer:
-                            self.status_changed.emit("LISTENING")
 
                 async def monitor_idle():
                     while not self._stop_event.is_set():
