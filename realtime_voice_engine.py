@@ -144,6 +144,10 @@ class RealtimeVoiceWorker(QObject):
 
     def stop(self):
         self._stop_event.set()
+        with self._approval_lock:
+            for entry in self._pending_approvals.values():
+                entry["approved"] = False
+                entry["event"].set()
         self.status_changed.emit("STOPPING")
 
     def run(self):
