@@ -1,7 +1,12 @@
 PySide6>=6.7,<7
-SpeechRecognition>=3.10,<4
 PyAudio>=0.2.14,<1
-faster-whisper>=1.1,<2
-openai>=1.68,<3
+google-genai>=1.0.0,<2
+openwakeword>=0.6.0,<1
+numpy>=1.26,<3
 python-dotenv>=1.0,<2
-pywin32>=306; sys_platform == "win32"
+PyOpenGL>=3.1.7,<4
+PyOpenGL_accelerate>=3.1.7,<4
+pyautogui>=0.9.54,<1
+Pillow>=10,<13
+mss>=10,<11
+pyperclip>=1.9,<2
