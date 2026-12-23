@@ -229,7 +229,7 @@ class RealtimeVoiceWorker(QObject):
                                 self._last_activity = wake_detected_at
                                 self.status_changed.emit("LISTENING")
                                 for old_pcm in list(pre_roll):
-                                    await mic_queue.put({"data": old_pcm, "mime_type": "audio/pcm"})
+                                    await mic_queue.put({"data": old_pcm, "mime_type": "audio/pcm;rate=16000"})
                                 pre_roll.clear()
                                 if local_ack_pcm:
                                     ack_muted.set()
