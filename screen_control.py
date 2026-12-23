@@ -62,12 +62,14 @@ class ScreenController:
         """Click a screen coordinate after per-click approval."""
         if button not in {"left", "right", "middle"}:
             raise ValueError("Only left, right, and middle clicks are allowed.")
-        pyautogui, _, _ = self._desktop_modules()
-        width, height = pyautogui.size()
-        if not (0 <= int(x) < width and 0 <= int(y) < height):
-            raise ValueError("Click coordinates are outside the current screen.")
+        if int(x) < 0 or int(y) < 0:
+            raise ValueError("Click coordinates must be non-negative.")
         details = {"x": int(x), "y": int(y), "button": button}
         self._authorize("click", details)
+        pyautogui, _, _ = self._desktop_modules()
+        width, height = pyautogui.size()
+        if not (int(x) < width and int(y) < height):
+            raise ValueError("Click coordinates are outside the current screen.")
         pyautogui.click(x=int(x), y=int(y), button=button)
 
     def type_text(self, text: str) -> None:
@@ -89,7 +91,7 @@ class ScreenController:
         normalized = str(key).strip().lower()
         if normalized not in allowed:
             raise ValueError("That key is not in the JARVIS single-key allowlist.")
-        self._authorize("press_key", {"key": normalized})
+        self._authorize("press_key", {"key": normalized, "may_submit_or_send": normalized == "enter"})
         pyautogui, _, _ = self._desktop_modules()
         pyautogui.press(normalized)
 
