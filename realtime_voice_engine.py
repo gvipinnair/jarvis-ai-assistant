@@ -588,6 +588,29 @@ class RealtimeVoiceWorker(QObject):
                             speaker_active.clear()
                             self.status_changed.emit("LISTENING")
 
+                async def reminder_monitor():
+                    """Deliver due local reminders once, when JARVIS is awake and idle."""
+                    while not self._stop_event.is_set():
+                        await asyncio.sleep(15)
+                        if not self._active.is_set() or speaker_active.is_set():
+                            continue
+                        if time.monotonic() - self._last_activity < 5:
+                            continue
+                        due = await asyncio.to_thread(task_store.claim_due_reminders)
+                        if not due:
+                            continue
+                        summaries = "; ".join(
+                            f"Reminder {item['id']}: {item['title']}"
+                            for item in due
+                        )
+                        prompt = (
+                            "A scheduled local reminder is now due. Tell the user naturally and briefly: "
+                            + summaries
+                            + ". Do not claim you completed the reminder. Offer to mark it complete if appropriate."
+                        )
+                        async with send_lock:
+                            await session.send_realtime_input(text=prompt)
+
                 async def monitor_idle():
                     while not self._stop_event.is_set():
                         await asyncio.sleep(0.25)
@@ -640,6 +663,7 @@ class RealtimeVoiceWorker(QObject):
                     asyncio.create_task(receive_gemini()),
                     asyncio.create_task(play_speaker()),
                     asyncio.create_task(monitor_idle()),
+                    asyncio.create_task(reminder_monitor()),
                     asyncio.create_task(keep_session_alive()),
                     asyncio.create_task(stop_watcher()),
                 ]
@@ -665,5 +689,10 @@ class RealtimeVoiceWorker(QObject):
                 pass
             try:
                 client.close()
+            except Exception:
+                pass
+            try:
+                memory_store.close()
+                task_store.close()
             except Exception:
                 pass
