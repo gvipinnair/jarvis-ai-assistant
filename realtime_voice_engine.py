@@ -110,6 +110,13 @@ Do not translate into English and do not use Tamil or Malayalam script unless as
 Wait until the user has finished the message, then call type_text once with all of it.
 Never type a partial sentence, and type only the message, not the instruction.
 
+To send a typed WhatsApp message use send_whatsapp_message with the exact text.
+When the user asks you to fix yourself: get_recent_errors, search_project_code, read the
+relevant lines, explain the cause briefly, make the smallest edit_project_file change,
+then run_project_checks with run_tests true. Roll back if checks fail. A restart is needed
+before a fix takes effect, so never say it is fixed before that. Only commit or push to
+GitHub when the user asks: git_stage_files, git_commit_staged, then git_push.
+
 Confirmation is required before sending messages, payments, purchases, deleting data,
 submitting consequential forms or anything irreversible. Set consequential=true on such a
 click. When a tool answers confirmation_required, say exactly what will happen, ask yes or
@@ -164,6 +171,7 @@ class RealtimeVoiceWorker(QObject):
         self._gate = ConfirmationGate()
         self._budget = ActionBudget()
         self._resume_handle = None
+        self._recent_errors = deque(maxlen=10)
 
     def stop(self):
         self._stop_event.set()
@@ -221,7 +229,12 @@ class RealtimeVoiceWorker(QObject):
             {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut. Routine shortcuts need no approval.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
             {"name": "git_status", "description": "Read-only inspection of the configured local JARVIS repository status and current branch.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "git_fetch", "description": "Fetch updates from origin after showing the remote name and receiving user approval. Does not merge or modify working files.", "parameters": {"type": "OBJECT", "properties": {}}},
-            {"name": "read_project_file", "description": "Read a tracked source or documentation file after the exact file content is shown for approval before sharing it with Gemini.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}}, "required": ["path"]}},
+            {"name": "read_project_file", "description": "Read your own source file with line numbers. Long files continue with start_line. The user is asked once per session.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}, "start_line": {"type": "INTEGER"}}, "required": ["path"]}},
+            {"name": "list_project_files", "description": "List your own source files.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "search_project_code", "description": "Find text in your own source code.", "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING"}}, "required": ["query"]}},
+            {"name": "get_recent_errors", "description": "Recent tool failures from this session. Check this first when the user says something did not work.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "edit_project_file", "description": "Fix your own code by replacing old_text (must occur exactly once, without line numbers) with new_text. Needs confirmation. Safety files cannot be changed.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}, "old_text": {"type": "STRING"}, "new_text": {"type": "STRING"}}, "required": ["path", "old_text", "new_text"]}},
+            {"name": "send_whatsapp_message", "description": "Send the message already typed in the WhatsApp box. message must be exactly that text, x and y (0-1000) the message box. Needs confirmation.", "parameters": {"type": "OBJECT", "properties": {"message": {"type": "STRING"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["message", "x", "y"]}},
             {"name": "git_stage_files", "description": "Stage only the explicitly listed repository files after showing the exact file list for approval. Never stage secrets.", "parameters": {"type": "OBJECT", "properties": {"files": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["files"]}},
             {"name": "git_pull", "description": "Pull the current branch from origin using fast-forward-only after user approval.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "git_commit_staged", "description": "Commit only already-staged files after the staged file list and commit message are approved.", "parameters": {"type": "OBJECT", "properties": {"message": {"type": "STRING"}}, "required": ["message"]}},
@@ -248,7 +261,7 @@ class RealtimeVoiceWorker(QObject):
             frame = await asyncio.to_thread(screen_tools.capture_screen)
             await live_session.send_realtime_input(video=types.Blob(data=frame, mime_type="image/jpeg"))
 
-        desktop_actions = {"open_app", "open_url", "scroll_screen", "click_screen", "type_text", "press_key", "hotkey"}
+        desktop_actions = {"open_app", "open_url", "scroll_screen", "click_screen", "type_text", "press_key", "hotkey", "send_whatsapp_message"}
 
         async def run_tool(function_name, arguments, live_session):
             """Execute one call, then show the model the result of desktop actions."""
@@ -326,7 +339,18 @@ class RealtimeVoiceWorker(QObject):
                 await asyncio.to_thread(screen_tools.hotkey, arguments["keys"])
                 return "Keyboard shortcut completed."
             if function_name == "read_project_file":
-                return await asyncio.to_thread(repair_tools.read_file, str(arguments["path"]))
+                return await asyncio.to_thread(repair_tools.read_file, str(arguments["path"]), int(arguments.get("start_line", 1)))
+            if function_name == "list_project_files":
+                return "\n".join(await asyncio.to_thread(repair_tools.list_files))
+            if function_name == "search_project_code":
+                return await asyncio.to_thread(repair_tools.search_code, str(arguments["query"]))
+            if function_name == "get_recent_errors":
+                return "\n".join(self._recent_errors) or "No tool errors in this session."
+            if function_name == "edit_project_file":
+                backup = await asyncio.to_thread(repair_tools.edit_file, str(arguments["path"]), str(arguments["old_text"]), str(arguments["new_text"]))
+                return f"File changed, backup {backup}. Run run_project_checks, then tell the user to restart JARVIS."
+            if function_name == "send_whatsapp_message":
+                return await asyncio.to_thread(screen_tools.send_whatsapp_message, str(arguments["message"]), int(arguments["x"]), int(arguments["y"]))
             if function_name == "git_status":
                 status, branch_name = await asyncio.gather(
                     asyncio.to_thread(git_tools.status),
@@ -499,6 +523,7 @@ class RealtimeVoiceWorker(QObject):
                                         "message": f"Action not completed: {type(tool_error).__name__}: {tool_error}",
                                     }
                                     print(f"[JARVIS] Tool {function_call.name} failed: {response_payload['message']}")
+                                    self._recent_errors.append(f"{function_call.name}: {response_payload['message']}")
                                 self._last_activity = time.monotonic()
                                 async with send_lock:
                                     await session.send_tool_response(

@@ -89,7 +89,8 @@ class ScreenController:
             handle = user32.GetForegroundWindow()
             buffer = ctypes.create_unicode_buffer(512)
             user32.GetWindowTextW(handle, buffer, 512)
-            return buffer.value
+            # "(3) WhatsApp" changes as messages arrive and would void a confirmation.
+            return re.sub(r"^\(\d+\)\s*", "", buffer.value)
         except Exception:
             return ""
 
@@ -239,6 +240,46 @@ class ScreenController:
                     pyperclip.copy(previous_clipboard)
                 except Exception:
                     pass
+
+    def send_whatsapp_message(self, message: str, x: int, y: int) -> str:
+        """Send the draft in the WhatsApp box, only if it is exactly the approved text."""
+        expected = str(message).replace("\r\n", "\n").strip()
+        if not expected:
+            raise ValueError("Message must not be empty.")
+        self._confirm_consequential("send_whatsapp_message", {"message": expected})
+        pyautogui, _, _, pyperclip = self._desktop_modules()
+        self._require_window("WhatsApp")
+        current = pyautogui.size()
+        mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+
+        def read_box() -> str:
+            marker = "jarvis-not-copied"
+            pyperclip.copy(marker)
+            pyautogui.hotkey("ctrl", "a")
+            pyautogui.hotkey("ctrl", "c")
+            time.sleep(0.3)
+            value = pyperclip.paste()
+            pyautogui.press("right")
+            return "" if value == marker else value.replace("\r\n", "\n").strip()
+
+        previous = None
+        try:
+            previous = pyperclip.paste()
+        except Exception:
+            pass
+        try:
+            pyautogui.click(x=mapped_x, y=mapped_y)
+            time.sleep(0.4)
+            if read_box() != expected:
+                raise ScreenControlError("Not sent: the box does not contain the approved message.")
+            pyautogui.press("enter")
+            time.sleep(0.8)
+            if read_box() == expected:
+                raise ScreenControlError("Not sent: the message is still in the box after Enter.")
+            return "Sent: the message left the WhatsApp box. Check the screenshot shows it in the chat."
+        finally:
+            if previous is not None:
+                pyperclip.copy(previous)
 
     def press_key(self, key: str, intent: str = "submit") -> None:
         """Press an allowlisted key.

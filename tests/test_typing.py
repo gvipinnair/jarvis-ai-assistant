@@ -21,7 +21,10 @@ class FakeDesktop:
         elif keys == ("ctrl", "c") and self.selected:
             self.clip = self.box
 
-    def press(self, key): pass
+    def press(self, key):
+        if key == "enter" and self.box_focused:
+            self.sent, self.box = self.box, ""
+        self.selected = False
     def click(self, **kwargs): pass
     def size(self): return type("Size", (), {"width": 1920, "height": 1080})()
     def copy(self, value): self.clip = value
@@ -61,6 +64,17 @@ class TypingTests(unittest.TestCase):
         self.assertEqual(desktop.box, "")
         controller.type_text("நான்", "WhatsApp", 500, 950, native_script=True)
         self.assertEqual(desktop.box, "நான்")
+
+    def test_sends_only_the_approved_draft(self):
+        desktop = FakeDesktop(box_focused=True)
+        controller = controller_for(desktop)
+        controller._approval_callback = lambda action, details: True
+        controller.type_text("naan nalaiku varen", "WhatsApp", 500, 950)
+        with self.assertRaises(ScreenControlError):
+            controller.send_whatsapp_message("something else", 500, 950)
+        self.assertEqual(desktop.box, "naan nalaiku varen")
+        self.assertIn("Sent", controller.send_whatsapp_message("naan nalaiku varen", 500, 950))
+        self.assertEqual(desktop.sent, "naan nalaiku varen")
 
     def test_fails_when_nothing_arrives(self):
         with self.assertRaises(ScreenControlError):

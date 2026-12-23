@@ -13,7 +13,7 @@ def ask(gate):
 
 class ConfirmationGateTests(unittest.TestCase):
     def test_yes_after_the_question_allows_the_action_once(self):
-        for answer in ("Yes.", "ശരി", "ஆமா"):
+        for answer in ("Yes.", "ശരി", "ஆமா", "Aama, anuppu.", "ஆமா அனுப்பு", "yes send it"):
             with self.subTest(answer=answer):
                 gate = ConfirmationGate()
                 ask(gate)
@@ -25,7 +25,7 @@ class ConfirmationGateTests(unittest.TestCase):
                     gate.authorize("press_enter", {"window": "WhatsApp"})
 
     def test_no_silence_other_speech_and_early_yes_do_not_approve(self):
-        for before, after in (("yes", ""), ("", "no"), ("", "yes but change it"), ("", "")):
+        for before, after in (("yes", ""), ("", "no"), ("", "yes but change it"), ("", "aama venda"), ("", "வேண்டாம்"), ("", "")):
             with self.subTest(before=before, after=after):
                 gate = ConfirmationGate()
                 ask(gate)

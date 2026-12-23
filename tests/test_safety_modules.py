@@ -61,8 +61,21 @@ class SafetyModuleTests(unittest.TestCase):
                 approved_details.update(details)
                 return True
             allowed = SelfRepair(root, approve)
-            self.assertEqual(allowed.read_file("sample.py"), "print('safe')")
-            self.assertEqual(approved_details["content"], "print('safe')")
+            self.assertEqual(allowed.read_file("sample.py"), "1: print('safe')")
+            self.assertIn("scope", approved_details)
+
+            with self.assertRaises(PermissionError):
+                denied.edit_file("sample.py", "safe", "changed")
+            self.assertEqual(source.read_text(encoding="utf-8"), "print('safe')")
+            with self.assertRaises(SyntaxError):
+                allowed.edit_file("sample.py", "print(", "print((")
+            backup = allowed.edit_file("sample.py", "safe", "fixed")
+            self.assertEqual(source.read_text(encoding="utf-8"), "print('fixed')")
+            allowed.rollback(backup)
+            self.assertEqual(source.read_text(encoding="utf-8"), "print('safe')")
+            for locked in ("jarvis_core/policy.py", "./jarvis_core/approval.py", "tests/x.py"):
+                with self.assertRaises(PermissionError):
+                    allowed.edit_file(locked, "a", "b")
 
     def test_self_repair_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as folder:

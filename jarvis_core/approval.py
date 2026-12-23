@@ -11,17 +11,18 @@ import json
 import time
 import unicodedata
 
-APPROVALS = {
-    "yes", "yes jarvis", "yeah", "yep", "yes please", "yes go ahead", "yeah go ahead",
-    "go ahead", "do it", "approve", "approved", "confirm", "proceed", "send it",
-    "yes send it", "sure", "ok", "okay",
-    "അതെ", "ശരി", "ചെയ്തോളൂ", "അയച്ചോളൂ",
-    "ஆமா", "ஆம்", "சரி", "செய்யுங்க", "அனுப்புங்க",
+# An answer approves only if every word is a yes-word or filler, with at least one yes-word.
+YES_WORDS = {
+    "yes", "yeah", "yep", "sure", "ok", "okay", "approve", "approved", "confirm", "proceed",
+    "send", "go", "do", "aama", "aamaa", "ama", "amam", "sari", "seri", "anuppu", "anupu",
+    "anuppunga", "anupunga", "anuppidu", "pannu", "pannunga", "ayakku", "ayacholu", "athe",
+    "അതെ", "ശരി", "ചെയ്തോളൂ", "അയച്ചോളൂ", "അയക്കൂ",
+    "ஆமா", "ஆமாம்", "ஆம்", "சரி", "செய்", "செய்யுங்க", "அனுப்பு", "அனுப்புங்க", "பண்ணு", "பண்ணுங்க",
 }
-DENIALS = {
-    "no", "nope", "no thanks", "cancel", "cancel it", "stop", "do not", "dont",
-    "dont do it", "do not do it", "dont send it",
-    "വേണ്ട", "ഇല്ല", "வேண்டாம்", "இல்லை",
+FILLER_WORDS = {"jarvis", "please", "it", "ahead", "that", "the", "message", "now", "boss", "அதை", "அத"}
+NO_WORDS = {
+    "no", "nope", "not", "cancel", "stop", "dont", "venda", "vendam", "vendaam", "illa", "illai",
+    "வேண்டாம்", "வேணாம்", "இல்லை", "இல்ல", "വേണ്ട", "ഇല്ല",
 }
 
 
@@ -91,13 +92,17 @@ class ConfirmationGate:
         if self._clock() - self._created > self.timeout_seconds:
             self.clear()
             raise PermissionError("The confirmation expired. Ask again before retrying.")
-        answer = _normalize("".join(self._heard))
-        if answer in {_normalize(item) for item in DENIALS}:
+        heard = "".join(self._heard)
+        words = set(_normalize(heard).split())
+        if words & {_normalize(word) for word in NO_WORDS}:
             self.clear()
             raise PermissionError("The user said no. Do not perform the action.")
-        if answer not in {_normalize(item) for item in APPROVALS}:
+        yes = {_normalize(word) for word in YES_WORDS}
+        filler = {_normalize(word) for word in FILLER_WORDS}
+        if not words & yes or words - yes - filler:
+            print(f"[JARVIS] Not accepted as a confirmation: {heard!r}. Say 'yes send it' or 'aama anuppu'.")
             self._heard.clear()
-            raise PermissionError("No clear yes was heard. Ask the user to answer yes or no.")
+            raise PermissionError("No clear yes was heard. Ask the user to say yes or no.")
         call = self._call
         self._grant, self._action, self._call = self._action, None, None
         return call
