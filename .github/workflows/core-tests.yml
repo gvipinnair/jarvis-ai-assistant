@@ -1,0 +1,23 @@
+name: JARVIS core tests
+
+on:
+  push:
+    branches:
+      - feature/full-autonomy-core
+  pull_request:
+    branches:
+      - feature/gemini-live
+      - feature/natural-conversation
+
+jobs:
+  core-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile JARVIS modules
+        run: python -m py_compile main.py realtime_voice_engine.py screen_control.py git_access.py self_improvement.py jarvis_core/*.py tests/test_jarvis_core.py
+      - name: Run local core tests
+        run: python -m unittest discover -s tests -v
