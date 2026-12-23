@@ -84,9 +84,13 @@ class GitAccess:
         files = [item for item in staged.split("\0") if item]
         if not files:
             raise RuntimeError("There are no staged files to commit.")
-        protected = {".env", ".env.local", ".env.production"}
-        if any(Path(item).name.lower() in protected for item in files):
-            raise PermissionError("Refusing to commit an environment/secret file.")
+        protected_names = {"id_rsa", "id_ed25519", "credentials.json", "service-account.json"}
+        for item in files:
+            path = Path(item)
+            name = path.name.lower()
+            parts = {part.lower() for part in path.parts}
+            if name.startswith(".env") or name in protected_names or name.endswith((".pem", ".key", ".p12", ".pfx")) or parts.intersection({"secrets", "credentials", "keys"}):
+                raise PermissionError("Refusing to commit an environment or credential file.")
         self._authorize("git_commit", {"message": message, "staged_files": files})
         return self._run(["commit", "-m", message], timeout=120)
 
