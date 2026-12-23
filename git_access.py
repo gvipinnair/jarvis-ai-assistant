@@ -7,6 +7,7 @@ or written to project files; Git Credential Manager handles authentication.
 from __future__ import annotations
 
 import subprocess
+import os
 from pathlib import Path
 from typing import Callable
 
@@ -15,8 +16,9 @@ ApprovalCallback = Callable[[str, dict], bool]
 
 
 class GitAccess:
-    def __init__(self, repository: str | Path, approval_callback: ApprovalCallback | None = None):
-        self.repository = Path(repository).expanduser().resolve()
+    def __init__(self, repository: str | Path | None = None, approval_callback: ApprovalCallback | None = None):
+        configured = repository or os.getenv("JARVIS_REPO_PATH") or Path(__file__).resolve().parent
+        self.repository = Path(configured).expanduser().resolve()
         self._approval_callback = approval_callback
         if not (self.repository / ".git").exists():
             raise ValueError(f"Not a Git working tree: {self.repository}")
@@ -78,7 +80,14 @@ class GitAccess:
     def commit_staged(self, message: str) -> str:
         if not message.strip() or len(message) > 160:
             raise ValueError("Commit message must be 1–160 characters.")
-        self._authorize("git_commit", {"message": message})
+        staged = self._run(["diff", "--cached", "--name-only", "-z"])
+        files = [item for item in staged.split("\0") if item]
+        if not files:
+            raise RuntimeError("There are no staged files to commit.")
+        protected = {".env", ".env.local", ".env.production"}
+        if any(Path(item).name.lower() in protected for item in files):
+            raise PermissionError("Refusing to commit an environment/secret file.")
+        self._authorize("git_commit", {"message": message, "staged_files": files})
         return self._run(["commit", "-m", message], timeout=120)
 
     def push_current_branch(self, remote: str = "origin") -> str:
