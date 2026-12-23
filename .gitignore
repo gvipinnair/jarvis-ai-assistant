@@ -8,3 +8,5 @@ __pycache__/
 .pyright/
 .mypy_cache/
 *.log
+# Local JARVIS repair backups must never be committed
+.jarvis_backups/
