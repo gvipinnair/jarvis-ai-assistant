@@ -1,26 +1,28 @@
 # JARVIS AI Assistant
 
-A Windows desktop voice assistant built with PySide6, Faster-Whisper, Windows SAPI and Google Gemini.
+A Windows desktop voice companion built with PySide6, Faster-Whisper, Windows SAPI and the OpenAI API.
 
-## Current features
+## Experience
 
-- Futuristic dark-purple animated reactor interface.
-- Continuous microphone listening after you start the listener.
+- Small transparent, always-on-top floating arc-reactor companion; no full-screen dashboard.
+- Drag the reactor with the left mouse button; double-click to start/stop listening; right-click for options.
+- First launch: blue energy particles converge and assemble the reactor. The first-launch state is stored in Windows settings.
+- Thinking: the reactor rotates. Speaking: animated cyan/ice-blue light rings pulse around it. Listening: a subtle cyan halo.
+- Uses the supplied original artwork at `assets/arc_reactor.png`. Keep that exact image there; do not redraw or replace it.
 - Wake phrase: **Jarvis** or **Hey Jarvis**.
-- English, Tamil and Malayalam speech transcription using Whisper's automatic language detection.
-- Gemini conversational responses with short conversation history.
-- Replies instructed to use the same language as the spoken request.
-- Windows SAPI text-to-speech, preferring an installed female voice when available.
-- Five-minute inactivity sleep state; the listener remains active to hear the wake phrase.
+- English, Tamil and Malayalam transcription using Faster-Whisper automatic language detection.
+- OpenAI-powered conversational responses, with short in-session conversation history.
+- Windows SAPI speech output; it prefers an installed female voice when available.
+- Five-minute inactivity sleep; the listener continues waiting for the wake phrase.
 
 ## Windows setup
 
 Use Python 3.12.
 
-1. Create and activate a virtual environment:
+1. Pull the `feature/natural-conversation` branch and activate your existing virtual environment:
 
    ```powershell
-   py -3.12 -m venv .venv
+   git pull origin feature/natural-conversation
    .\.venv\Scripts\Activate.ps1
    ```
 
@@ -31,54 +33,36 @@ Use Python 3.12.
    pip install -r requirements.txt
    ```
 
-3. Create your local environment file:
+3. Put the approved high-resolution reactor image at `assets\arc_reactor.png` (create the `assets` folder if needed).
+4. Create or update `.env`:
 
    ```powershell
-   Copy-Item .env.example .env
+   Copy-Item .env.example .env -ErrorAction SilentlyContinue
    notepad .env
    ```
 
-4. Add your Gemini API key to `.env`:
+   Set `OPENAI_API_KEY` to your OpenAI API key. API usage is billed separately from a ChatGPT subscription. Never commit `.env`.
 
-   ```text
-   GEMINI_API_KEY=your_real_api_key
-   ```
-
-   Keep this key private. Never commit `.env` to GitHub.
-
-5. Run JARVIS:
+5. Run:
 
    ```powershell
    python main.py
    ```
 
-6. Click **START LISTENING**, wait for the model to load, then say **Jarvis**.
+JARVIS starts the voice listener automatically. Say **Hey Jarvis**. Double-click the floating reactor to stop or restart listening. Right-click it to exit.
 
 ## Configuration
 
-- `GEMINI_MODEL`: Gemini model ID. Default: `gemini-3.5-flash-lite`.
+- `OPENAI_MODEL`: OpenAI model ID. Default: `gpt-4.1-mini`.
 - `JARVIS_MIC_DEVICE`: Windows microphone device index. Default: `1`.
 - `WHISPER_MODEL`: Whisper model size. Default: `base`.
-- `WHISPER_DEVICE`: `cpu` by default; `cuda` only when a compatible CUDA setup is installed.
+- `WHISPER_DEVICE`: `cpu` by default; `cuda` only with a compatible CUDA setup.
 - `JARVIS_IDLE_SLEEP_SECONDS`: inactivity timeout. Default: `300`.
 
-The first run downloads the Whisper model and needs an internet connection. Tamil and Malayalam recognition quality depends on microphone quality and the selected Whisper model.
+## Current limitations
 
-## Current limitations / next integrations
-
-- The listener currently pauses microphone capture while Windows SAPI speaks. True barge-in/interruption needs a separate audio playback/capture design with echo handling.
-- Gmail reading, WhatsApp messaging and general Windows screen control are not connected yet. They should be added as separate permission-aware modules; sending messages, deleting files or other consequential actions must require confirmation.
-- A dedicated low-power wake-word engine is not implemented yet; sleep mode continues using Whisper, so it is not a low-power mode.
-
-## Troubleshooting
-
-- If the microphone fails to open, list devices with:
-
-  ```powershell
-  python -c "import speech_recognition as sr; print(list(enumerate(sr.Microphone.list_microphone_names())))"
-  ```
-
-  Set `JARVIS_MIC_DEVICE` in `.env` to the correct index.
-
-- If Gemini reports a missing key, check that `.env` is in the same folder as `main.py` and contains `GEMINI_API_KEY`.
-- If Windows has no suitable female SAPI voice installed, JARVIS uses the first available system voice.
+- The original artwork is loaded from `assets/arc_reactor.png`; it must be copied there on your PC. The source branch does not contain that binary asset yet.
+- Thinking rotation currently rotates the complete reactor artwork. Independently rotating mechanical rings requires layered artwork (separate ring layers) while preserving the approved design.
+- Gmail, WhatsApp and general Windows screen control are not connected yet. They should be added as permission-aware tools; sending messages or performing consequential actions should require confirmation.
+- The listener pauses capture during SAPI speech. Full-duplex interruption/barge-in needs separate audio capture and echo handling.
+- Sleep mode still uses Whisper to detect the wake phrase, so it is not a low-power wake-word implementation.
