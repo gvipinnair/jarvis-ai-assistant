@@ -63,7 +63,7 @@ class MemoryStore:
                 (_utc_now(), category, content, tags),
             )
             self._db.commit()
-            if cur.lastrowid:
+            if cur.rowcount == 1:
                 return int(cur.lastrowid)
             row = self._db.execute(
                 "SELECT id FROM memories WHERE category=? AND content=?", (category, content)
@@ -100,6 +100,7 @@ class MemoryStore:
                 "INSERT INTO conversation(created_at, role, content) VALUES(?,?,?)",
                 (_utc_now(), role, content),
             )
+            self._db.execute("DELETE FROM conversation WHERE id NOT IN (SELECT id FROM conversation ORDER BY id DESC LIMIT 3000)")
             self._db.commit()
 
     def recent_conversation(self, limit: int = 8) -> list[dict]:
