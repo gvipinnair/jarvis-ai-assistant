@@ -79,24 +79,23 @@ conversational, not like a formal announcer. Use natural rhythm and concise spok
 answers. Avoid markdown, lists and headings unless the user asks for them.
 Keep most voice answers to one or two sentences.
 Use local memory to maintain continuity. Save a long-term fact only when the user explicitly asks you to remember or save it. Use recall_memory when past context would help. Use reminder tools when the user asks to create, review, or complete a reminder. Read-only research and memory recall never require permission. Routine allowlisted app launches, HTTP/HTTPS navigation, scrolling, reminders, and explicit memory saves do not require permission. Use the user's local timezone offset when creating reminders. Unknown tools are not allowed.
-You are a desktop assistant with permission-gated screen control and code repair tools.
-Only call a desktop or Git tool when the user clearly asks for that action.
+You are an autonomous desktop assistant with allowlisted screen-control and code-repair tools.
+When the user asks you to perform a desktop task, carry it through the necessary routine steps
+without asking permission for each screenshot, click, scroll, typing operation, or navigation.
+Only call desktop tools when they serve the user's request.
 IMPORTANT: Google Search grounding is read-only research. It does not control the desktop,
 does not access private files, and NEVER requires user permission. For news, weather,
 sports, prices, and current events, use Google Search directly; do not say you lack
 permission and do not call a screen-control tool for ordinary research.
-Every screen capture, click, key press, typing action, Git write/network operation,
-code patch, rollback, or test run requires a separate spoken user approval.
-Never claim an action succeeded until its tool response confirms success.
-For an approval-gated action, first ask aloud a short, specific question describing
-the action and wait for the user's spoken "Yes, Jarvis" or "No, Jarvis". There is
-NO approval popup or visible approval window. The microphone remains active while
-waiting; accept clear equivalents such as "yes", "go ahead", or "do it", and reject
-clear negatives such as "no", "cancel", or "stop". Never treat unrelated speech as
-approval. If no clear answer is heard before the approval timeout, cancel the action
-and explain that approval was not received. Never bypass a denial or timeout.
-Do not send messages, submit forms, or make purchases without stating the exact
-content/action and receiving separate spoken approval.
+Routine screen capture, visual inspection, scrolling, ordinary clicks, typing,
+and navigation are part of the task and do NOT require separate approval.
+Do not interrupt routine desktop work with permission questions or approval popups.
+Consequential actions remain protected: before clicking a clearly identified Send,
+Submit, Delete, Purchase, Pay, or similarly irreversible control, or using Enter/Ctrl+Enter
+to submit, state the exact consequence and obtain a clear spoken yes from the user.
+Never infer approval from unrelated speech. Git writes, code patches, rollbacks,
+and other project modifications remain separately approval-gated. Never claim an
+action succeeded until its tool response confirms success.
 For screen coordinates, capture the screen first and use only coordinates visible
 in that approved screenshot. For current or time-sensitive questions (today's news,
 headlines, weather, sports, prices, or latest events), use the built-in Google Search
@@ -153,7 +152,7 @@ class RealtimeVoiceWorker(QObject):
         entry = {"event": completed, "approved": False}
         with self._approval_lock:
             self._pending_approvals[request_id] = entry
-        self.status_changed.emit("AWAITING APPROVAL")
+        self.status_changed.emit("THINKING")
         print(f"[JARVIS] Waiting for spoken approval: {action}")
         try:
             if not completed.wait(120):
@@ -252,11 +251,11 @@ class RealtimeVoiceWorker(QObject):
         gmail_reader = GmailReader()
 
         function_declarations = [
-            {"name": "capture_screen", "description": "Capture the primary display after user approval and show it to JARVIS for visual understanding.", "parameters": {"type": "OBJECT", "properties": {}}},
-            {"name": "click_screen", "description": "Click a visible screen coordinate after user approval. Capture the screen first.", "parameters": {"type": "OBJECT", "properties": {"x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "button": {"type": "STRING", "enum": ["left", "right", "middle"]}}, "required": ["x", "y"]}},
-            {"name": "type_text", "description": "Type the exact supplied text after the user approves the text in a dialog.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}}, "required": ["text"]}},
-            {"name": "press_key", "description": "Press one allowlisted key after approval. Enter can submit or send, so its consequence must be stated in the approval dialog.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}}, "required": ["key"]}},
-            {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut after approval.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
+            {"name": "capture_screen", "description": "Capture the primary display for visual understanding during the user's requested task. Routine observation; no approval prompt.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "click_screen", "description": "Click a visible screen coordinate as a routine task step. Capture the screen first. Set consequential=true only when the click activates a clearly identified Send, Submit, Delete, Purchase, Pay, or similarly irreversible action; those require spoken approval.", "parameters": {"type": "OBJECT", "properties": {"x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "button": {"type": "STRING", "enum": ["left", "right", "middle"]}, "consequential": {"type": "BOOLEAN"}}, "required": ["x", "y"]}},
+            {"name": "type_text", "description": "Type the exact supplied text into the currently focused field as a routine action. Typing a draft does not send or submit it.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}}, "required": ["text"]}},
+            {"name": "press_key", "description": "Press one allowlisted key. Routine keys need no approval. Enter is consequential and requires spoken approval before it can submit or send.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}}, "required": ["key"]}},
+            {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut. Routine shortcuts need no approval; Ctrl+Enter or Alt+Enter requires spoken approval because it may submit.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
             {"name": "git_status", "description": "Read-only inspection of the configured local JARVIS repository status and current branch.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "git_fetch", "description": "Fetch updates from origin after showing the remote name and receiving user approval. Does not merge or modify working files.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "read_project_file", "description": "Read a tracked source or documentation file after the exact file content is shown for approval before sharing it with Gemini.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}}, "required": ["path"]}},
@@ -319,19 +318,19 @@ class RealtimeVoiceWorker(QObject):
             if function_name == "capture_screen":
                 png = await asyncio.to_thread(screen_tools.capture_screen)
                 await live_session.send_realtime_input(media=types.Blob(data=png, mime_type="image/png"))
-                return "Approved screenshot captured and sent to the current Gemini session."
+                return "Screenshot captured and sent to the current Gemini session."
             if function_name == "click_screen":
-                await asyncio.to_thread(screen_tools.click, int(arguments["x"]), int(arguments["y"]), arguments.get("button", "left"))
-                return "Approved screen click completed."
+                await asyncio.to_thread(screen_tools.click, int(arguments["x"]), int(arguments["y"]), arguments.get("button", "left"), bool(arguments.get("consequential", False)))
+                return "Screen click completed."
             if function_name == "type_text":
                 await asyncio.to_thread(screen_tools.type_text, str(arguments["text"]))
-                return "Approved text entry completed."
+                return "Text entry completed."
             if function_name == "press_key":
                 await asyncio.to_thread(screen_tools.press_key, str(arguments["key"]))
-                return "Approved key press completed."
+                return "Key press completed."
             if function_name == "hotkey":
                 await asyncio.to_thread(screen_tools.hotkey, arguments["keys"])
-                return "Approved keyboard shortcut completed."
+                return "Keyboard shortcut completed."
             if function_name == "read_project_file":
                 return await asyncio.to_thread(repair_tools.read_file, str(arguments["path"]))
             if function_name == "git_status":
