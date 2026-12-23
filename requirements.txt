@@ -4,3 +4,5 @@ google-genai>=1.0.0,<2
 openwakeword>=0.6.0,<1
 numpy>=1.26,<3
 python-dotenv>=1.0,<2
+PyOpenGL>=3.1.7,<4
+PyOpenGL_accelerate>=3.1.7,<4
