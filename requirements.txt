@@ -2,7 +2,7 @@ PySide6>=6.7,<7
 SpeechRecognition>=3.10,<4
 PyAudio>=0.2.14,<1
 faster-whisper>=1.1,<2
-openai>=1.0,<3
+openai>=1.68,<3
 python-dotenv>=1.0,<2
 pywin32>=306; sys_platform == "win32"
 mss>=10,<11
