@@ -11,3 +11,8 @@ __pycache__/
 
 # Local JARVIS repair backups must never be committed
 .jarvis_backups/
+
+# Never commit Google OAuth client secrets or local tokens
+credentials.json
+token.json
+gmail_token.json
