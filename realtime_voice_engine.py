@@ -158,6 +158,7 @@ class RealtimeVoiceWorker(QObject):
                             )
                             score = max(prediction.values()) if prediction else 0.0
                             if score >= float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.45")):
+                                print(f"[JARVIS] Wake word detected (score={score:.3f}).")
                                 self._active.set()
                                 self._last_activity = time.monotonic()
                                 self.status_changed.emit("LISTENING")
@@ -188,6 +189,7 @@ class RealtimeVoiceWorker(QObject):
                             if incoming and getattr(incoming, "text", None):
                                 transcript = incoming.text.strip()
                                 if transcript:
+                                    print(f"[JARVIS] Heard: {transcript}")
                                     self.transcript_ready.emit(transcript)
                                     self._last_activity = time.monotonic()
                                     self.status_changed.emit("THINKING")
@@ -202,10 +204,12 @@ class RealtimeVoiceWorker(QObject):
                             if model_turn:
                                 for part in model_turn.parts:
                                     data = getattr(part, "inline_data", None)
-                                    if data and isinstance(data.data, bytes):
-                                        await speaker_queue.put(data.data)
+                                    if data and isinstance(data.data, (bytes, bytearray)):
+                                        print(f"[JARVIS] Gemini audio received: {len(data.data)} bytes ({getattr(data, 'mime_type', 'unknown format')}).")
+                                        await speaker_queue.put(bytes(data.data))
                             outgoing = getattr(content, "output_transcription", None)
                             if outgoing and getattr(outgoing, "text", None):
+                                print(f"[JARVIS] Gemini reply: {outgoing.text.strip()}")
                                 self.transcript_ready.emit(outgoing.text.strip())
 
                 async def play_speaker():
@@ -228,6 +232,7 @@ class RealtimeVoiceWorker(QObject):
                             pcm = bytes(speaker_buffer[:frame_bytes])
                             del speaker_buffer[:frame_bytes]
                             self.status_changed.emit("JARVIS SPEAKING")
+                            print(f"[JARVIS] Playing audio frame: {len(pcm)} bytes.")
                             await asyncio.to_thread(output_stream.write, pcm)
 
                         # Flush a final short packet after a brief quiet gap.
