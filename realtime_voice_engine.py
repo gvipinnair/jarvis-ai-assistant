@@ -17,6 +17,7 @@ import wave
 from pathlib import Path
 from collections import deque
 import numpy as np
+from jarvis_core import MemoryStore, TaskStore, AutonomyPolicy, ActionLevel
 
 
 def _prepare_local_ack(output_rate: int) -> bytes | None:
@@ -77,6 +78,7 @@ Use a warm, feminine-sounding, friendly and confident speaking style. Sound
 conversational, not like a formal announcer. Use natural rhythm and concise spoken
 answers. Avoid markdown, lists and headings unless the user asks for them.
 Keep most voice answers to one or two sentences.
+Use local memory to maintain continuity. Save a long-term fact only when the user explicitly asks you to remember or save it. Use recall_memory when past context would help. Use reminder tools when the user asks to create, review, or complete a reminder. Read-only research and memory recall never require permission. Routine reminders and explicit memory saves do not require permission. Unknown tools are not allowed.
 You are a desktop assistant with permission-gated screen control and code repair tools.
 Only call a desktop or Git tool when the user clearly asks for that action.
 IMPORTANT: Google Search grounding is read-only research. It does not control the desktop,
@@ -235,6 +237,9 @@ class RealtimeVoiceWorker(QObject):
         screen_tools = ScreenController(approval_callback=self._request_approval)
         git_tools = GitAccess(approval_callback=self._request_approval)
         repair_tools = SelfRepair(approval_callback=self._request_approval)
+        memory_store = MemoryStore()
+        task_store = TaskStore(db_path=memory_store.path)
+        autonomy_policy = AutonomyPolicy()
 
         function_declarations = [
             {"name": "capture_screen", "description": "Capture the primary display after user approval and show it to JARVIS for visual understanding.", "parameters": {"type": "OBJECT", "properties": {}}},
@@ -252,10 +257,37 @@ class RealtimeVoiceWorker(QObject):
             {"name": "apply_code_patch", "description": "Apply a unified diff to project files only after the exact patch is displayed and approved. Protected paths and file deletions are rejected.", "parameters": {"type": "OBJECT", "properties": {"patch": {"type": "STRING"}}, "required": ["patch"]}},
             {"name": "run_project_checks", "description": "Run Python syntax checks on tracked project files and optionally pytest, only after approval.", "parameters": {"type": "OBJECT", "properties": {"run_tests": {"type": "BOOLEAN"}}, "required": ["run_tests"]}},
             {"name": "rollback_code_changes", "description": "Restore files from a known JARVIS backup after user approval.", "parameters": {"type": "OBJECT", "properties": {"backup_id": {"type": "STRING"}}, "required": ["backup_id"]}}
+            {"name": "remember_fact", "description": "Save a user-approved personal fact only when the user explicitly asks JARVIS to remember it. Stored locally.", "parameters": {"type": "OBJECT", "properties": {"content": {"type": "STRING"}, "category": {"type": "STRING"}, "tags": {"type": "STRING"}}, "required": ["content"]}},
+            {"name": "recall_memory", "description": "Search JARVIS's private local memory for relevant facts and prior context. Read-only; no permission needed.", "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING"}, "limit": {"type": "INTEGER"}}}},
+            {"name": "create_reminder", "description": "Create a local reminder when the user asks. due_at must be a future ISO-8601 date-time including the user's local timezone offset.", "parameters": {"type": "OBJECT", "properties": {"title": {"type": "STRING"}, "due_at": {"type": "STRING"}}, "required": ["title", "due_at"]}},
+            {"name": "list_reminders", "description": "List pending local reminders. Read-only; no permission needed.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "get_due_reminders", "description": "Get local reminders whose due time has arrived. Read-only; no permission needed.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "complete_reminder", "description": "Mark a reminder complete when the user asks.", "parameters": {"type": "OBJECT", "properties": {"reminder_id": {"type": "INTEGER"}}, "required": ["reminder_id"]}},
         ]
 
         async def execute_tool(function_name, arguments, live_session):
             arguments = arguments or {}
+            action_level = autonomy_policy.level_for(function_name)
+            if action_level is ActionLevel.BLOCKED:
+                raise PermissionError(f"Action is not enabled by JARVIS policy: {function_name}")
+            if function_name == "remember_fact":
+                memory_id = await asyncio.to_thread(memory_store.remember, str(arguments["content"]), str(arguments.get("category", "general")), str(arguments.get("tags", "")))
+                return f"Saved locally as memory {memory_id}."
+            if function_name == "recall_memory":
+                items = await asyncio.to_thread(memory_store.recall, str(arguments.get("query", "")), int(arguments.get("limit", 8)))
+                return json.dumps(items, ensure_ascii=False) if items else "No matching saved memories."
+            if function_name == "create_reminder":
+                item = await asyncio.to_thread(task_store.create_reminder, str(arguments["title"]), str(arguments["due_at"]))
+                return json.dumps(item, ensure_ascii=False)
+            if function_name == "list_reminders":
+                items = await asyncio.to_thread(task_store.list_reminders)
+                return json.dumps(items, ensure_ascii=False) if items else "There are no pending reminders."
+            if function_name == "get_due_reminders":
+                items = await asyncio.to_thread(task_store.due_reminders)
+                return json.dumps(items, ensure_ascii=False) if items else "There are no overdue reminders."
+            if function_name == "complete_reminder":
+                done = await asyncio.to_thread(task_store.complete_reminder, int(arguments["reminder_id"]))
+                return "Reminder marked complete." if done else "Reminder not found or already completed."
             if function_name == "capture_screen":
                 png = await asyncio.to_thread(screen_tools.capture_screen)
                 await live_session.send_realtime_input(media=types.Blob(data=png, mime_type="image/png"))
@@ -303,7 +335,7 @@ class RealtimeVoiceWorker(QObject):
 
         config = {
             "response_modalities": ["AUDIO"],
-            "system_instruction": SYSTEM_INSTRUCTIONS,
+            "system_instruction": SYSTEM_INSTRUCTIONS + "\n\nLOCAL TIME: " + time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime()) + "\n\nPRIVATE LOCAL CONTEXT:\n" + memory_store.prompt_context(),
             "speech_config": {
                 "voice_config": {
                     "prebuilt_voice_config": {"voice_name": self.voice}
@@ -470,6 +502,7 @@ class RealtimeVoiceWorker(QObject):
                                     self._resolve_voice_approval(transcript)
                                     print(f"[JARVIS] Heard: {transcript}")
                                     self.transcript_ready.emit(transcript)
+                                    await asyncio.to_thread(memory_store.log_turn, "user", transcript)
                                     self._last_activity = time.monotonic()
                                     self.status_changed.emit("THINKING")
                             if getattr(content, "interrupted", False):
@@ -494,6 +527,7 @@ class RealtimeVoiceWorker(QObject):
                             if outgoing and getattr(outgoing, "text", None):
                                 print(f"[JARVIS] Gemini reply: {outgoing.text.strip()}")
                                 self.transcript_ready.emit(outgoing.text.strip())
+                                await asyncio.to_thread(memory_store.log_turn, "assistant", outgoing.text.strip())
 
                 async def play_speaker():
                     # Use steady 100 ms PCM writes instead of many tiny writes.
