@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QPoint, QRectF, Qt, QThread, QTimer, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QRegion
 from PySide6.QtWidgets import QApplication, QMenu
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
 from PySide6.QtGui import QSurfaceFormat
@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from OpenGL.GL import *
+from confirm_panel import ConfirmPanel
 from intro import AssemblyIntro
 from realtime_voice_engine import RealtimeVoiceWorker
 
@@ -26,7 +27,7 @@ from realtime_voice_engine import RealtimeVoiceWorker
 class ArcReactor(QOpenGLWidget):
     """Transparent, draggable OpenGL reactor with state-driven 3D animation."""
 
-    SIZE = 320
+    SIZE = 240
 
     def __init__(self):
         super().__init__()
@@ -40,6 +41,8 @@ class ArcReactor(QOpenGLWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
         self.setAutoFillBackground(False)
         self.setFixedSize(self.SIZE, self.SIZE)
+        # Clicks on the square's corners go to the window underneath.
+        self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
 
         self.state = "standby"
         self.phase = 0.0
@@ -51,6 +54,8 @@ class ArcReactor(QOpenGLWidget):
         self.drag_offset = None
         self.listener = None
         self.listener_thread = None
+        self.confirm_panel = ConfirmPanel()
+        self.confirm_panel.answered.connect(self.answer_confirmation)
         self.closing = False
         self.gl_ready = False
         self._torus_lists = {}
@@ -462,12 +467,20 @@ class ArcReactor(QOpenGLWidget):
         self.listener_thread.started.connect(self.listener.run)
         self.listener.status_changed.connect(self.set_state)
         self.listener.error.connect(self.on_error)
+        self.listener.confirmation_changed.connect(self.show_confirmation)
         self.listener.finished.connect(self.listener_thread.quit)
         self.listener.finished.connect(self.listener.deleteLater)
         self.listener_thread.finished.connect(self.listener_stopped)
         self.listener_thread.start()
         print("[JARVIS] Starting voice engine...")
         self.set_state("standby")
+
+    def show_confirmation(self, text):
+        self.confirm_panel.show_request(text, self.frameGeometry())
+
+    def answer_confirmation(self, approved):
+        if self.listener is not None:
+            self.listener.answer_confirmation(approved)
 
     def on_error(self, message):
         print(f"[JARVIS] {message}")
@@ -493,7 +506,31 @@ class ArcReactor(QOpenGLWidget):
             app.quit()
 
 
+class _Tee:
+    """Copy terminal output to a log file that can be shared when something fails."""
+
+    def __init__(self, stream, log):
+        self.stream, self.log = stream, log
+
+    def write(self, text):
+        self.log.write(text)
+        self.log.flush()
+        return self.stream.write(text) if self.stream else len(text)
+
+    def flush(self):
+        if self.stream:
+            self.stream.flush()
+
+
+def start_log():
+    folder = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "JARVIS"
+    folder.mkdir(parents=True, exist_ok=True)
+    log = open(folder / "jarvis.log", "w", encoding="utf-8", errors="replace")  # this run only
+    sys.stdout, sys.stderr = _Tee(sys.stdout, log), _Tee(sys.stderr, log)
+
+
 if __name__ == "__main__":
+    start_log()
     fmt = QSurfaceFormat()
     fmt.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)
     fmt.setVersion(2, 1)
@@ -506,7 +543,8 @@ if __name__ == "__main__":
     app.setQuitOnLastWindowClosed(False)
     reactor = ArcReactor()
     screen = app.primaryScreen().availableGeometry()
-    reactor.move(screen.right() - reactor.width() - 36, screen.bottom() - reactor.height() - 48)
+    # Middle of the right edge: clear of send buttons, message boxes and title bars.
+    reactor.move(screen.right() - reactor.width() - 8, screen.center().y() - reactor.height() // 2)
     reactor.setWindowOpacity(0.0)
     reactor.show()
     # Give OpenGL a moment to draw the first frame before breaking it into pieces.

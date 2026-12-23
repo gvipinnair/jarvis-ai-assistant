@@ -45,6 +45,7 @@ class ConfirmationGate:
     def __init__(self, timeout_seconds: float = 90.0, clock=time.monotonic):
         self.timeout_seconds = timeout_seconds
         self._clock = clock
+        self.on_change = lambda text: None  # shows or hides the on-screen question
         self.clear()
 
     def clear(self) -> None:
@@ -54,6 +55,23 @@ class ConfirmationGate:
         self._heard: list[str] = []
         self._armed = False       # True once JARVIS finished asking
         self._created = 0.0
+        self._pressed_yes = False
+        self.on_change("")
+
+    @property
+    def pending(self) -> bool:
+        if self._action is not None and self._clock() - self._created > self.timeout_seconds:
+            self.clear()
+        return self._action is not None
+
+    def press_yes(self) -> None:
+        """The user clicked Yes on screen; no speech recognition is involved."""
+        if self.pending:
+            self._pressed_yes = True
+
+    def has_answer(self) -> bool:
+        words = set(_normalize("".join(self._heard)).split())
+        return self._pressed_yes or bool(words & {_normalize(w) for w in YES_WORDS | NO_WORDS})
 
     def authorize(self, action: str, details: dict) -> bool:
         """Approval callback for the adapters: True, or raise ConfirmationRequired."""
@@ -65,6 +83,8 @@ class ConfirmationGate:
         self._action = wanted
         self._created = self._clock()
         print(f"[JARVIS] Confirmation needed for {action}: {details}")
+        shown = "\n".join(f"{key}: {value}" for key, value in details.items())
+        self.on_change(f"Allow {action.replace('_', ' ')}?\n{shown[:900]}")
         raise ConfirmationRequired(
             f"{action} needs the user's confirmation. Tell the user exactly what will happen "
             f"({json.dumps(details, ensure_ascii=False, default=str)[:600]}), ask yes or no, "
@@ -92,7 +112,7 @@ class ConfirmationGate:
         if self._clock() - self._created > self.timeout_seconds:
             self.clear()
             raise PermissionError("The confirmation expired. Ask again before retrying.")
-        heard = "".join(self._heard)
+        heard = "yes" if self._pressed_yes else "".join(self._heard)
         words = set(_normalize(heard).split())
         if words & {_normalize(word) for word in NO_WORDS}:
             self.clear()
@@ -105,4 +125,6 @@ class ConfirmationGate:
             raise PermissionError("No clear yes was heard. Ask the user to say yes or no.")
         call = self._call
         self._grant, self._action, self._call = self._action, None, None
+        self._pressed_yes = False
+        self.on_change("")
         return call

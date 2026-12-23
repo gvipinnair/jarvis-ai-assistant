@@ -145,6 +145,7 @@ class RealtimeVoiceWorker(QObject):
     transcript_ready = Signal(str)
     error = Signal(str)
     finished = Signal()
+    confirmation_changed = Signal(str)
 
     INPUT_RATE = 16000
     OUTPUT_RATE = 24000
@@ -169,9 +170,15 @@ class RealtimeVoiceWorker(QObject):
         self._session = None
         self._stage = "startup"
         self._gate = ConfirmationGate()
+        self._gate.on_change = self.confirmation_changed.emit
+        self._button_answers = deque()
         self._budget = ActionBudget()
         self._resume_handle = None
         self._recent_errors = deque(maxlen=10)
+
+    def answer_confirmation(self, approved: bool):
+        """Called from the GUI thread when a button is clicked."""
+        self._button_answers.append(bool(approved))
 
     def stop(self):
         self._stop_event.set()
@@ -266,7 +273,15 @@ class RealtimeVoiceWorker(QObject):
         async def run_tool(function_name, arguments, live_session):
             """Execute one call, then show the model the result of desktop actions."""
             arguments = dict(arguments or {})
+            # While a question is open JARVIS must not touch the desktop (or press Yes itself).
+            if self._gate.pending and function_name in desktop_actions:
+                raise PermissionError("Waiting for the user's Yes or No. Do nothing on the desktop until then.")
             if function_name == "confirm_pending_action":
+                # The transcript of the answer can arrive after the tool call.
+                for _ in range(30):
+                    if self._gate.has_answer():
+                        break
+                    await asyncio.sleep(0.1)
                 function_name, arguments = self._gate.approve_pending()
             else:
                 self._budget.spend(function_name, arguments)
@@ -600,6 +615,29 @@ class RealtimeVoiceWorker(QObject):
                                             await asyncio.to_thread(memory_store.log_turn, "assistant", " ".join(assistant_turn_buffer))
                                             assistant_turn_buffer.clear()
 
+                        async def button_answers():
+                            while not self._stop_event.is_set():
+                                await asyncio.sleep(0.1)
+                                if not self._button_answers:
+                                    continue
+                                if not self._button_answers.popleft():
+                                    self._gate.clear()
+                                    note = "The user pressed No. The action was not performed."
+                                elif not self._gate.pending:
+                                    note = "That confirmation expired. Nothing was done."
+                                else:
+                                    async with tool_execution_lock:
+                                        try:
+                                            self._gate.press_yes()
+                                            result = await run_tool("confirm_pending_action", {}, session)
+                                            note = f"The user pressed Yes and the action ran: {str(result)[:4000]}"
+                                        except Exception as exc:
+                                            note = f"The user pressed Yes but it failed: {type(exc).__name__}: {exc}"
+                                            self._recent_errors.append(note)
+                                print(f"[JARVIS] {note[:500]}")
+                                async with send_lock:
+                                    await session.send_realtime_input(text=note + " Tell the user briefly and continue the task.")
+
                         async def play_speaker():
                             # Use steady 100 ms PCM writes instead of many tiny writes.
                             frame_bytes = int(self.OUTPUT_RATE * 0.10) * 2
@@ -728,6 +766,7 @@ class RealtimeVoiceWorker(QObject):
                             asyncio.create_task(send_microphone()),
                             asyncio.create_task(receive_gemini()),
                             asyncio.create_task(play_speaker()),
+                            asyncio.create_task(button_answers()),
                             asyncio.create_task(monitor_idle()),
                             asyncio.create_task(reminder_monitor()),
                             asyncio.create_task(keep_session_alive()),

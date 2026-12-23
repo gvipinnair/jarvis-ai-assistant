@@ -35,6 +35,17 @@ class ConfirmationGateTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     gate.approve_pending()
 
+    def test_button_approves_without_speech_and_updates_the_panel(self):
+        shown = []
+        gate = ConfirmationGate()
+        gate.on_change = shown.append
+        ask(gate)
+        self.assertIn("press enter", shown[-1])
+        gate.press_yes()
+        self.assertEqual(gate.approve_pending(), ("press_key", {"key": "enter"}))
+        self.assertEqual(shown[-1], "")
+        self.assertFalse(gate.pending)
+
     def test_confirmation_expires(self):
         now = [0.0]
         gate = ConfirmationGate(clock=lambda: now[0])
