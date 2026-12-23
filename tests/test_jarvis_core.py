@@ -18,6 +18,11 @@ class MemoryStoreTests(unittest.TestCase):
             self.assertEqual(first_id, duplicate_id)
             self.assertEqual(len(store.recall("voice answers")), 1)
             store.log_turn("user", "Please remember my preference.")
+            store.log_turn("user", "My password is example-secret-123")
+            recent = store.recent_conversation()
+            self.assertNotIn("example-secret-123", str(recent))
+            with self.assertRaises(ValueError):
+                store.remember("My password is example-secret-123", "secret")
             self.assertIn("Please remember", store.prompt_context())
             store.close()
 
