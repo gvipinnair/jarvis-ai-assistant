@@ -127,7 +127,7 @@ class RealtimeVoiceWorker(QObject):
             output_stream = await asyncio.to_thread(
                 audio.open, format=pyaudio.paInt16, channels=1,
                 rate=self.OUTPUT_RATE, output=True,
-                frames_per_buffer=960,
+                frames_per_buffer=1920,  # 80 ms output buffer to tolerate Windows scheduling jitter
             )
 
             self._stage = f"connecting to Gemini Live model {self.model}"
@@ -218,10 +218,11 @@ class RealtimeVoiceWorker(QObject):
                                 self.transcript_ready.emit(outgoing.text.strip())
 
                 async def play_speaker():
-                    # Gemini audio packets are network chunks, not playback
-                    # frames. Keep accumulating until a complete 40 ms PCM
-                    # frame is available; network jitter must not create gaps.
-                    frame_bytes = int(self.OUTPUT_RATE * 0.04) * 2
+                    # Gemini audio packets are network chunks, not playback frames.
+                    # Accumulate 80 ms PCM blocks to reduce Windows thread/
+                    # PortAudio scheduling jitter. A network pause must never
+                    # be mistaken for the end of a speech packet.
+                    frame_bytes = int(self.OUTPUT_RATE * 0.08) * 2
                     while not self._stop_event.is_set():
                         item = await speaker_queue.get()
 
@@ -237,7 +238,10 @@ class RealtimeVoiceWorker(QObject):
                                 speaker_buffer.clear()
                                 tail = tail.ljust(frame_bytes, b"\x00")
                                 self.status_changed.emit("JARVIS SPEAKING")
-                                await asyncio.to_thread(output_stream.write, tail)
+                                await asyncio.to_thread(
+                                    output_stream.write, tail,
+                                    exception_on_underflow=False,
+                                )
                             self.status_changed.emit("LISTENING")
                             continue
 
@@ -246,7 +250,10 @@ class RealtimeVoiceWorker(QObject):
                             pcm = bytes(speaker_buffer[:frame_bytes])
                             del speaker_buffer[:frame_bytes]
                             self.status_changed.emit("JARVIS SPEAKING")
-                            await asyncio.to_thread(output_stream.write, pcm)
+                            await asyncio.to_thread(
+                                output_stream.write, pcm,
+                                exception_on_underflow=False,
+                            )
 
                 async def monitor_idle():
                     while not self._stop_event.is_set():
