@@ -50,12 +50,13 @@ class RealtimeVoiceWorker(QObject):
         self.device_index = int(device_index)
         self.idle_sleep_seconds = int(idle_sleep_seconds)
         self.wake_word = (wake_word or "jarvis").lower().strip()
-        self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-4-live").strip()
+        self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live").strip()
         self.voice = voice or os.getenv("JARVIS_LIVE_VOICE", "Aoede").strip()
         self._stop_event = threading.Event()
         self._active = threading.Event()
         self._last_activity = 0.0
         self._session = None
+        self._stage = "startup"
 
     def stop(self):
         self._stop_event.set()
@@ -66,13 +67,17 @@ class RealtimeVoiceWorker(QObject):
             asyncio.run(self._run_live())
         except Exception as exc:
             if not self._stop_event.is_set():
-                self.error.emit(f"Gemini Live error: {type(exc).__name__}: {exc}")
+                message = f"Gemini Live error during {self._stage}: {type(exc).__name__}: {exc}"
+                print(f"[JARVIS] {message}")
+                self.error.emit(message)
         finally:
             self._session = None
             self.status_changed.emit("JARVIS STOPPED")
             self.finished.emit()
 
     async def _run_live(self):
+        self._stage = "checking API key"
+        print("[JARVIS] Checking Gemini API key...")
         api_key = os.getenv("GEMINI_API_KEY", "").strip()
         if not api_key:
             raise RuntimeError("GEMINI_API_KEY is missing. Add your Google AI Studio key to .env.")
@@ -101,25 +106,35 @@ class RealtimeVoiceWorker(QObject):
         }
 
         try:
+            self._stage = "loading wake-word model"
+            print("[JARVIS] Loading local Hey Jarvis wake-word model...")
             self.status_changed.emit("LOADING LOCAL WAKE-WORD MODEL")
             wake_model = await asyncio.to_thread(
                 WakeWordModel,
                 wakeword_models=["hey_jarvis"],
                 inference_framework="onnx",
             )
+            self._stage = f"opening microphone device {self.device_index}"
+            print(f"[JARVIS] Opening microphone device {self.device_index}...")
             input_stream = await asyncio.to_thread(
                 audio.open, format=pyaudio.paInt16, channels=1,
                 rate=self.INPUT_RATE, input=True,
                 input_device_index=self.device_index,
                 frames_per_buffer=self.CHUNK_FRAMES,
             )
+            self._stage = "opening speaker output"
+            print("[JARVIS] Opening speaker output...")
             output_stream = await asyncio.to_thread(
                 audio.open, format=pyaudio.paInt16, channels=1,
                 rate=self.OUTPUT_RATE, output=True,
                 frames_per_buffer=960,
             )
 
+            self._stage = f"connecting to Gemini Live model {self.model}"
+            print(f"[JARVIS] Connecting to Gemini Live ({self.model})...")
             async with client.aio.live.connect(model=self.model, config=config) as session:
+                self._stage = "listening for Hey Jarvis"
+                print("[JARVIS] Gemini Live connected. Waiting for Hey Jarvis.")
                 self._session = session
                 mic_queue = asyncio.Queue(maxsize=12)
                 speaker_queue = asyncio.Queue(maxsize=100)
@@ -142,7 +157,7 @@ class RealtimeVoiceWorker(QObject):
                                 np.frombuffer(pcm, dtype=np.int16),
                             )
                             score = max(prediction.values()) if prediction else 0.0
-                            if score >= float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.55")):
+                            if score >= float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.45")):
                                 self._active.set()
                                 self._last_activity = time.monotonic()
                                 self.status_changed.emit("LISTENING")
