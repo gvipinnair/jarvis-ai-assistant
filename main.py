@@ -9,7 +9,7 @@ import random
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, Qt, QSettings, QThread, QTimer, Signal
+from PySide6.QtCore import QPoint, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import QApplication, QMenu
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from OpenGL.GL import *
+from intro import AssemblyIntro
 from realtime_voice_engine import RealtimeVoiceWorker
 
 
@@ -45,8 +46,8 @@ class ArcReactor(QOpenGLWidget):
         self.clock = 0.0
         self.color = [1.0, 0.16, 0.05]
         self.energy = 0.3
-        self.assembly = 0.0
-        self.assembling = True
+        self.assembly = 1.0
+        self.assembling = False
         self.drag_offset = None
         self.listener = None
         self.listener_thread = None
@@ -54,13 +55,6 @@ class ArcReactor(QOpenGLWidget):
         self.gl_ready = False
         self._torus_lists = {}
         self._box_lists = {}
-
-        settings = QSettings("Vipin", "JARVIS")
-        self.first_launch = not settings.value("reactor_assembled", False, type=bool)
-        settings.setValue("reactor_assembled", True)
-        if not self.first_launch:
-            self.assembly = 1.0
-            self.assembling = False
 
         self.particles = []
         rng = random.Random(731)
@@ -81,6 +75,24 @@ class ArcReactor(QOpenGLWidget):
         "speaking": ((1.0, 0.52, 0.12), 1.00),
         "error": ((0.65, 0.0, 0.03), 0.15),
     }
+
+    def play_intro(self, then):
+        """Assemble from shards on screen, then show the live reactor."""
+        if os.getenv("JARVIS_INTRO", "1") == "0":
+            self.setWindowOpacity(1.0)
+            then()
+            return
+        self.timer.stop()  # keep the live reactor identical to the snapshot
+        target = QRectF(self.x(), self.y(), self.width(), self.height())
+        self.intro = AssemblyIntro(self.grabFramebuffer(), target, self.screen().geometry())
+
+        def reveal():
+            self.timer.start(30)
+            self.setWindowOpacity(1.0)
+            then()
+
+        self.intro.finished.connect(reveal)
+        self.intro.start()
 
     def initializeGL(self):
         glClearColor(0.0, 0.0, 0.0, 0.0)
@@ -495,6 +507,8 @@ if __name__ == "__main__":
     reactor = ArcReactor()
     screen = app.primaryScreen().availableGeometry()
     reactor.move(screen.right() - reactor.width() - 36, screen.bottom() - reactor.height() - 48)
+    reactor.setWindowOpacity(0.0)
     reactor.show()
-    QTimer.singleShot(700, reactor.start_listener)
+    # Give OpenGL a moment to draw the first frame before breaking it into pieces.
+    QTimer.singleShot(400, lambda: reactor.play_intro(reactor.start_listener))
     sys.exit(app.exec())

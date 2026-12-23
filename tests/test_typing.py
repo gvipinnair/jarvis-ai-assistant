@@ -14,7 +14,8 @@ class FakeDesktop:
         if not self.box_focused:
             return
         if keys == ("ctrl", "v"):
-            self.box += self.clip
+            self.box = self.clip if self.selected else self.box + self.clip
+            self.selected = False
         elif keys == ("ctrl", "a"):
             self.selected = True
         elif keys == ("ctrl", "c") and self.selected:
@@ -39,10 +40,27 @@ def controller_for(desktop, title="WhatsApp"):
 class TypingTests(unittest.TestCase):
     def test_reports_verified_only_when_text_is_in_the_box(self):
         desktop = FakeDesktop(box_focused=True)
-        result = controller_for(desktop).type_text("ഹായ് Rahul", "WhatsApp", 500, 950)
+        result = controller_for(desktop).type_text("Hi Rahul", "WhatsApp", 500, 950)
         self.assertIn("Verified", result)
-        self.assertEqual(desktop.box, "ഹായ് Rahul")
+        self.assertEqual(desktop.box, "Hi Rahul")
         self.assertEqual(desktop.clip, "old")
+
+    def test_longer_retry_replaces_the_draft(self):
+        desktop = FakeDesktop(box_focused=True)
+        controller = controller_for(desktop)
+        controller.type_text("Hi br", "WhatsApp", 500, 950)
+        controller.type_text("Hi brother, naan anupuren", "WhatsApp", 500, 950)
+        self.assertEqual(desktop.box, "Hi brother, naan anupuren")
+
+    def test_native_script_needs_an_explicit_request(self):
+        desktop = FakeDesktop(box_focused=True)
+        controller = controller_for(desktop)
+        for text in ("நான் அனுப்புறேன்", "ഞാൻ വരാം"):
+            with self.assertRaises(ValueError):
+                controller.type_text(text, "WhatsApp", 500, 950)
+        self.assertEqual(desktop.box, "")
+        controller.type_text("நான்", "WhatsApp", 500, 950, native_script=True)
+        self.assertEqual(desktop.box, "நான்")
 
     def test_fails_when_nothing_arrives(self):
         with self.assertRaises(ScreenControlError):

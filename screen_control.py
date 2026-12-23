@@ -20,6 +20,8 @@ ApprovalCallback = Callable[[str, dict], bool]
 
 # Model image coordinates are normalized to this range, whatever the resolution.
 COORDINATE_MAX = 1000
+# Tamil and Malayalam script blocks.
+NATIVE_SCRIPT = re.compile("[\u0b80-\u0bff\u0d00-\u0d7f]")
 TERMINAL_WINDOWS = ("terminal", "powershell", "command prompt", "cmd.exe", "git bash")
 # Enter can send, pay or execute in these, so it is never treated as plain navigation.
 SENSITIVE_WINDOWS = TERMINAL_WINDOWS + (
@@ -165,12 +167,15 @@ class ScreenController:
             )
 
     def type_text(self, text: str, window: str | None = None,
-                  x: int | None = None, y: int | None = None) -> str:
+                  x: int | None = None, y: int | None = None,
+                  native_script: bool = False) -> str:
         """Paste text into an input box.
 
         ``window`` names the application that must be focused and ``x``/``y`` the
         input box to click first. In WhatsApp the box is read back, so success is
-        only reported when the text is really there.
+        only reported when the text is really there, and ``text`` replaces the whole
+        draft so that retries and longer dictation never pile up duplicates.
+        Tamil and Malayalam are typed in English letters unless ``native_script``.
         """
         if not isinstance(text, str) or not text:
             raise ValueError("Text must be a non-empty string.")
@@ -178,6 +183,12 @@ class ScreenController:
             raise ValueError("Text is too long for a single approved typing action.")
         if (x is None) != (y is None):
             raise ValueError("Both x and y coordinates are required together.")
+        if (not native_script and os.getenv("JARVIS_TYPING_SCRIPT", "latin").lower() != "native"
+                and NATIVE_SCRIPT.search(text)):
+            raise ValueError(
+                "Nothing was typed: write the whole message in English letters (Tanglish or "
+                "Manglish), keeping the same spoken words. Do not translate it into English."
+            )
         pyautogui, _, _, pyperclip = self._desktop_modules()
         if window:
             self._require_window(str(window).strip())
@@ -203,6 +214,8 @@ class ScreenController:
         try:
             pyperclip.copy(text)
             time.sleep(0.1)
+            if whatsapp:
+                pyautogui.hotkey("ctrl", "a")  # replace the draft instead of appending
             pyautogui.hotkey("ctrl", "v")
             # Some apps read the clipboard late; do not restore it too early.
             time.sleep(0.8)
@@ -214,9 +227,9 @@ class ScreenController:
             pyautogui.hotkey("ctrl", "c")
             time.sleep(0.3)
             found = pyperclip.paste().replace("\r\n", "\n")
-            if found == marker or text.replace("\r\n", "\n").strip() not in found:
+            if found == marker or found.strip() != text.replace("\r\n", "\n").strip():
                 raise ScreenControlError(
-                    "The text did NOT appear in the WhatsApp box. Click inside the box and try again."
+                    "The WhatsApp box does NOT contain exactly this text. Click inside the box and try again."
                 )
             pyautogui.press("right")  # drop the selection, cursor at the end
             return "Verified: the text is in the WhatsApp box. It has not been sent."

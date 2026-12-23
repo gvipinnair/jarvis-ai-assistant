@@ -18,6 +18,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile JARVIS modules
-        run: python -m py_compile main.py realtime_voice_engine.py screen_control.py git_access.py self_improvement.py jarvis_core/*.py integrations/*.py tests/test_jarvis_core.py tests/test_gmail_reader.py
+        run: python -m py_compile main.py realtime_voice_engine.py screen_control.py git_access.py self_improvement.py jarvis_core/*.py integrations/*.py intro.py tests/*.py
       - name: Run local core tests
         run: python -m unittest discover -s tests -v

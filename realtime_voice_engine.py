@@ -104,6 +104,12 @@ For a WhatsApp message: open_app whatsapp, search and click the chat, check the 
 in the screenshot, then type_text with window="WhatsApp" and the message box coordinates.
 If the user only asked to type it, stop there and say it is not sent yet.
 
+Dictation: when the user speaks Tamil or Malayalam and wants it typed, write their words in
+English letters (Tanglish or Manglish), for example "naan unga kitta nalaiku pesuren".
+Do not translate into English and do not use Tamil or Malayalam script unless asked.
+Wait until the user has finished the message, then call type_text once with all of it.
+Never type a partial sentence, and type only the message, not the instruction.
+
 Confirmation is required before sending messages, payments, purchases, deleting data,
 submitting consequential forms or anything irreversible. Set consequential=true on such a
 click. When a tool answers confirmation_required, say exactly what will happen, ask yes or
@@ -210,7 +216,7 @@ class RealtimeVoiceWorker(QObject):
         function_declarations = [
             {"name": "capture_screen", "description": "Capture the primary display for visual understanding during the user's requested task. Routine observation; no approval prompt.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "click_screen", "description": "Click a visible screen coordinate as a routine task step. Capture the screen first. Coordinates are 0-1000 across the screenshot. Set consequential=true only when the click activates a clearly identified Send, Submit, Delete, Purchase, Pay, or similarly irreversible action; those require spoken approval.", "parameters": {"type": "OBJECT", "properties": {"x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "button": {"type": "STRING", "enum": ["left", "right", "middle"]}, "consequential": {"type": "BOOLEAN"}}, "required": ["x", "y"]}},
-            {"name": "type_text", "description": "Paste text into an input box. Pass window (for example WhatsApp) to require that app, and x and y (0-1000) of the input box to click it first; both are needed for WhatsApp. It does not send. Only say it was typed if the result says Verified or the screenshot shows it.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}, "window": {"type": "STRING"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["text"]}},
+            {"name": "type_text", "description": "Paste text into an input box. Pass window (for example WhatsApp) to require that app, and x and y (0-1000) of the input box to click it first; both are needed for WhatsApp. In WhatsApp the text replaces the current draft, so always pass the complete message. Set native_script=true only if the user asks for Tamil or Malayalam script. It does not send. Only say it was typed if the result says Verified or the screenshot shows it.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}, "window": {"type": "STRING"}, "native_script": {"type": "BOOLEAN"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["text"]}},
             {"name": "press_key", "description": "Press one allowlisted key. For enter, set intent to search or navigate when it cannot send or submit; otherwise it needs confirmation.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}, "intent": {"type": "STRING", "enum": ["search", "navigate", "submit"]}}, "required": ["key"]}},
             {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut. Routine shortcuts need no approval.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
             {"name": "git_status", "description": "Read-only inspection of the configured local JARVIS repository status and current branch.", "parameters": {"type": "OBJECT", "properties": {}}},
@@ -312,7 +318,7 @@ class RealtimeVoiceWorker(QObject):
                 await asyncio.to_thread(screen_tools.click, int(arguments["x"]), int(arguments["y"]), arguments.get("button", "left"), bool(arguments.get("consequential", False)))
                 return "Screen click completed."
             if function_name == "type_text":
-                return await asyncio.to_thread(screen_tools.type_text, str(arguments["text"]), arguments.get("window"), arguments.get("x"), arguments.get("y"))
+                return await asyncio.to_thread(screen_tools.type_text, str(arguments["text"]), arguments.get("window"), arguments.get("x"), arguments.get("y"), bool(arguments.get("native_script", False)))
             if function_name == "press_key":
                 await asyncio.to_thread(screen_tools.press_key, str(arguments["key"]), str(arguments.get("intent", "submit")))
                 return "Key press completed."
@@ -353,6 +359,8 @@ class RealtimeVoiceWorker(QObject):
                 "response_modalities": ["AUDIO"],
                 "system_instruction": SYSTEM_INSTRUCTIONS + "\n\nLOCAL TIME: " + time.strftime("%Y-%m-%d %H:%M:%S %Z %z", time.localtime()) + "\n\nPRIVATE LOCAL CONTEXT:\n" + memory_store.prompt_context(),
                 "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": self.voice}}},
+                # Wait through short pauses so dictation is not cut into pieces.
+                "realtime_input_config": {"automatic_activity_detection": {"silence_duration_ms": 1200}},
                 "input_audio_transcription": {},
                 "output_audio_transcription": {},
                 # Keeps long conversations alive across connection limits.
