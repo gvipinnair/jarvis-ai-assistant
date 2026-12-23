@@ -108,7 +108,7 @@ class GitAccess:
             path = Path(item)
             name = path.name.lower()
             parts = {part.lower() for part in path.parts}
-            if name.startswith(".env") or name in protected_names or name.endswith((".pem", ".key", ".p12", ".pfx")) or parts.intersection({"secrets", "credentials", "keys"}):
+            if name.startswith(".env") or name in protected_names or name.endswith((".pem", ".key", ".p12", ".pfx")) or parts.intersection({"secrets", "credentials", "keys", ".git"}):
                 raise PermissionError("Refusing to commit an environment or credential file.")
         self._authorize("git_commit", {"message": message, "staged_files": files})
         return self._run(["commit", "-m", message], timeout=120)
