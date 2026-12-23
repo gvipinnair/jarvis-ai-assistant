@@ -243,13 +243,16 @@ class RealtimeVoiceWorker(QObject):
                                     mic_queue.get_nowait()
                                 except asyncio.QueueEmpty:
                                     pass
-                            await mic_queue.put({"data": pcm, "mime_type": "audio/pcm"})
+                            await mic_queue.put({"data": pcm, "mime_type": "audio/pcm;rate=16000"})
+
+                send_lock = asyncio.Lock()
 
                 async def send_microphone():
                     while not self._stop_event.is_set():
                         packet = await mic_queue.get()
                         if self._active.is_set():
-                            await session.send_realtime_input(audio=packet)
+                            async with send_lock:
+                                await session.send_realtime_input(audio=packet)
 
                 async def receive_gemini():
                     nonlocal first_gemini_audio
@@ -369,13 +372,17 @@ class RealtimeVoiceWorker(QObject):
                     # it receives no client messages while local wake-word detection
                     # is running. Send a short SILENCE frame periodically; never send
                     # microphone audio to Gemini until the local wake word activates.
+                    # Gemini Live expects the PCM sample rate in the MIME type.
+                    # Send valid 16 kHz silence often enough to prevent the server
+                    # from treating the locally gated standby period as inactivity.
                     silence = b"\x00" * (self.CHUNK_FRAMES * 2)
                     while not self._stop_event.is_set():
                         if not self._active.is_set():
-                            await session.send_realtime_input(
-                                audio={"data": silence, "mime_type": "audio/pcm"}
-                            )
-                        await asyncio.sleep(15)
+                            async with send_lock:
+                                await session.send_realtime_input(
+                                    audio={"data": silence, "mime_type": "audio/pcm;rate=16000"}
+                                )
+                        await asyncio.sleep(3)
 
                 async def stop_watcher():
                     while not self._stop_event.is_set():
