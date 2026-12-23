@@ -345,7 +345,7 @@ class RealtimeVoiceWorker(QObject):
 
         config = {
             "response_modalities": ["AUDIO"],
-            "system_instruction": SYSTEM_INSTRUCTIONS + "\n\nLOCAL TIME: " + time.strftime("%Y-%m-%d %H:%M:%S %Z", time.localtime()) + "\n\nPRIVATE LOCAL CONTEXT:\n" + memory_store.prompt_context(),
+            "system_instruction": SYSTEM_INSTRUCTIONS + "\n\nLOCAL TIME: " + time.strftime("%Y-%m-%d %H:%M:%S %Z %z", time.localtime()) + "\n\nPRIVATE LOCAL CONTEXT:\n" + memory_store.prompt_context(),
             "speech_config": {
                 "voice_config": {
                     "prebuilt_voice_config": {"voice_name": self.voice}
@@ -608,8 +608,13 @@ class RealtimeVoiceWorker(QObject):
                             + summaries
                             + ". Do not claim you completed the reminder. Offer to mark it complete if appropriate."
                         )
-                        async with send_lock:
-                            await session.send_realtime_input(text=prompt)
+                        try:
+                            async with send_lock:
+                                await session.send_realtime_input(text=prompt)
+                        except Exception as exc:
+                            ids = [item["id"] for item in due]
+                            await asyncio.to_thread(task_store.release_due_reminders, ids)
+                            print(f"[JARVIS] Reminder delivery will retry: {type(exc).__name__}: {exc}")
 
                 async def monitor_idle():
                     while not self._stop_event.is_set():
