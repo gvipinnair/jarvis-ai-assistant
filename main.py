@@ -11,6 +11,9 @@ from pathlib import Path
 from PySide6.QtCore import QPoint, QPointF, QSettings, Qt, QThread, QTimer
 from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from dotenv import load_dotenv
+
+load_dotenv()
 
 from realtime_voice_engine import RealtimeVoiceWorker
 
