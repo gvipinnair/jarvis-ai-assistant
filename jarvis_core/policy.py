@@ -20,6 +20,8 @@ class AutonomyPolicy:
         "list_reminders": ActionLevel.READ_ONLY,
         "get_due_reminders": ActionLevel.READ_ONLY,
         "git_status": ActionLevel.READ_ONLY,
+        "gmail_list_important": ActionLevel.READ_ONLY,
+        "gmail_read_message": ActionLevel.READ_ONLY,
         "read_project_file": ActionLevel.CONFIRM,
         "remember_fact": ActionLevel.ROUTINE,
         "create_reminder": ActionLevel.ROUTINE,
