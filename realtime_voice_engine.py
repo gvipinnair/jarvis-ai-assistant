@@ -195,6 +195,7 @@ class RealtimeVoiceWorker(QObject):
             {"name": "press_key", "description": "Press one allowlisted key after approval. Enter can submit or send, so its consequence must be stated in the approval dialog.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}}, "required": ["key"]}},
             {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut after approval.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
             {"name": "git_status", "description": "Read-only inspection of the configured local JARVIS repository status and current branch.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "git_fetch", "description": "Fetch updates from origin after showing the remote name and receiving user approval. Does not merge or modify working files.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "read_project_file", "description": "Read a tracked source or documentation file after the exact file content is shown for approval before sharing it with Gemini.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}}, "required": ["path"]}},
             {"name": "git_stage_files", "description": "Stage only the explicitly listed repository files after showing the exact file list for approval. Never stage secrets.", "parameters": {"type": "OBJECT", "properties": {"files": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["files"]}},
             {"name": "git_pull", "description": "Pull the current branch from origin using fast-forward-only after user approval.", "parameters": {"type": "OBJECT", "properties": {}}},
@@ -233,6 +234,8 @@ class RealtimeVoiceWorker(QObject):
                 return json.dumps({"branch": branch_name, "status": status}, ensure_ascii=False)
             if function_name == "git_stage_files":
                 return await asyncio.to_thread(git_tools.stage_files, list(arguments["files"]))
+            if function_name == "git_fetch":
+                return await asyncio.to_thread(git_tools.fetch)
             if function_name == "git_pull":
                 return await asyncio.to_thread(git_tools.pull_ff_only)
             if function_name == "git_commit_staged":
