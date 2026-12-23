@@ -57,8 +57,8 @@ Use Python 3.12 and PowerShell.
 - JARVIS stores saved memories, conversation transcripts, and reminders in
   %LOCALAPPDATA%/JARVIS/memory.sqlite3.
 - Saved facts and a short recent-conversation window are added to the Gemini Live
-  session context to support continuity. Do not save passwords, API keys, tokens,
-  or other credentials.
+  session context to support continuity. Credential-like phrases are redacted from
+  conversation history, and explicit memory saves reject passwords, keys, and tokens.
 - Standby audio is not sent to Gemini; the local wake-word detector runs on-device.
 - Screen capture is not automatic. JARVIS asks before sharing a screenshot with Gemini.
 - To clear local memory, close JARVIS and remove the local memory.sqlite3 file.
