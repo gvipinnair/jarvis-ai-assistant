@@ -174,10 +174,18 @@ class RealtimeVoiceWorker(QObject):
     def _resolve_voice_approval(self, transcript):
         phrase = re.sub(r"[^a-z ]", " ", str(transcript).lower())
         phrase = " ".join(phrase.split())
-        approvals = {"yes", "yes jarvis", "yeah", "yeah jarvis", "yep", "approve",
-                     "approve it", "approved", "go ahead", "do it", "proceed", "confirm"}
-        denials = {"no", "no jarvis", "nope", "deny", "deny it", "cancel",
-                   "cancel it", "stop", "do not"}
+        approvals = {
+            "yes", "yes jarvis", "yeah", "yeah jarvis", "yep", "yep jarvis",
+            "sure", "sure jarvis", "okay", "ok", "okay jarvis", "ok jarvis",
+            "approve", "approve it", "approved", "go ahead", "go ahead jarvis",
+            "yes go ahead", "yeah go ahead", "do it", "do it jarvis",
+            "please do", "proceed", "confirm", "confirm it",
+        }
+        denials = {
+            "no", "no jarvis", "nope", "no thanks", "deny", "deny it",
+            "cancel", "cancel it", "cancel that", "stop", "stop jarvis",
+            "do not", "do not do it", "dont do it", "don t do it",
+        }
         decision = True if phrase in approvals else (False if phrase in denials else None)
         if decision is None:
             return False
