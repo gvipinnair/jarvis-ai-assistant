@@ -7,10 +7,56 @@ from __future__ import annotations
 
 import asyncio
 import os
+import subprocess
 import threading
 import time
+import wave
+from pathlib import Path
 from collections import deque
 import numpy as np
+
+
+def _prepare_local_ack(output_rate: int) -> bytes | None:
+    """Create/load a tiny offline Windows SAPI acknowledgement as PCM16 mono."""
+    if os.name != "nt":
+        return None
+    cache_dir = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "JARVIS" / "cache"
+    cache_file = cache_dir / "wake_ack.wav"
+    try:
+        if not cache_file.exists() or cache_file.stat().st_size < 44:
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            escaped_path = str(cache_file).replace("'", "''")
+            script = (
+                "$ErrorActionPreference='Stop'; "
+                "Add-Type -AssemblyName System.Speech; "
+                "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                f"$s.SetOutputToWaveFile('{escaped_path}'); "
+                "$s.Speak('Yes Boss, I am listening'); $s.Dispose()"
+            )
+            subprocess.run(
+                ["powershell.exe", "-NoProfile", "-NonInteractive",
+                 "-ExecutionPolicy", "Bypass", "-Command", script],
+                check=True, capture_output=True, timeout=20,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        with wave.open(str(cache_file), "rb") as wav:
+            channels, width, source_rate = wav.getnchannels(), wav.getsampwidth(), wav.getframerate()
+            frames = wav.readframes(wav.getnframes())
+        if width != 2 or channels not in (1, 2):
+            raise ValueError("Expected 16-bit mono/stereo PCM from Windows SAPI")
+        samples = np.frombuffer(frames, dtype=np.int16)
+        if channels == 2:
+            samples = samples.reshape(-1, 2).astype(np.int32).mean(axis=1).astype(np.int16)
+        if source_rate != output_rate and samples.size:
+            new_length = max(1, round(samples.size * output_rate / source_rate))
+            samples = np.interp(
+                np.linspace(0, samples.size - 1, new_length),
+                np.arange(samples.size), samples,
+            ).astype(np.int16)
+        return samples.tobytes()
+    except Exception as exc:
+        print(f"[JARVIS] Offline wake acknowledgement unavailable: {type(exc).__name__}: {exc}")
+        return None
 
 from PySide6.QtCore import QObject, Signal
 
@@ -133,6 +179,13 @@ class RealtimeVoiceWorker(QObject):
                 frames_per_buffer=960,
             )
 
+            self._stage = "preparing offline wake acknowledgement"
+            local_ack_pcm = await asyncio.to_thread(_prepare_local_ack, self.OUTPUT_RATE)
+            if local_ack_pcm:
+                print("[JARVIS] Offline acknowledgement cached and ready.")
+            else:
+                print("[JARVIS] Offline acknowledgement disabled; Gemini voice remains active.")
+
             self._stage = f"connecting to Gemini Live model {self.model}"
             print(f"[JARVIS] Connecting to Gemini Live ({self.model})...")
             async with client.aio.live.connect(model=self.model, config=config) as session:
@@ -141,18 +194,26 @@ class RealtimeVoiceWorker(QObject):
                 self._session = session
                 mic_queue = asyncio.Queue(maxsize=12)
                 speaker_queue = asyncio.Queue(maxsize=100)
+                ack_queue = asyncio.Queue(maxsize=1)
+                ack_muted = threading.Event()
                 speaker_buffer = bytearray()
                 pre_roll = deque(maxlen=12)  # retain up to 960 ms around wake phrase
+                wake_detected_at = None
+                first_gemini_audio = False
                 self._last_activity = time.monotonic()
                 self._active.clear()
                 self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
 
                 async def capture_microphone():
+                    nonlocal wake_detected_at, first_gemini_audio
                     while not self._stop_event.is_set():
                         pcm = await asyncio.to_thread(
                             input_stream.read, self.CHUNK_FRAMES,
                             exception_on_overflow=False,
                         )
+                        # Drop speaker loopback while the local acknowledgement plays.
+                        if ack_muted.is_set():
+                            continue
                         if not self._active.is_set():
                             pre_roll.append(pcm)
                             prediction = await asyncio.to_thread(
@@ -161,13 +222,21 @@ class RealtimeVoiceWorker(QObject):
                             )
                             score = max(prediction.values()) if prediction else 0.0
                             if score >= float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.45")):
+                                wake_detected_at = time.monotonic()
+                                first_gemini_audio = False
                                 print(f"[JARVIS] Wake word detected (score={score:.3f}).")
                                 self._active.set()
-                                self._last_activity = time.monotonic()
+                                self._last_activity = wake_detected_at
                                 self.status_changed.emit("LISTENING")
                                 for old_pcm in list(pre_roll):
                                     await mic_queue.put({"data": old_pcm, "mime_type": "audio/pcm"})
                                 pre_roll.clear()
+                                if local_ack_pcm:
+                                    ack_muted.set()
+                                    try:
+                                        ack_queue.put_nowait(local_ack_pcm)
+                                    except asyncio.QueueFull:
+                                        ack_muted.clear()
                         else:
                             if mic_queue.full():
                                 try:
@@ -183,6 +252,7 @@ class RealtimeVoiceWorker(QObject):
                             await session.send_realtime_input(audio=packet)
 
                 async def receive_gemini():
+                    nonlocal first_gemini_audio
                     while not self._stop_event.is_set():
                         async for response in session.receive():
                             content = response.server_content
@@ -208,6 +278,10 @@ class RealtimeVoiceWorker(QObject):
                                 for part in model_turn.parts:
                                     data = getattr(part, "inline_data", None)
                                     if data and isinstance(data.data, (bytes, bytearray)):
+                                        if not first_gemini_audio and wake_detected_at is not None:
+                                            elapsed = time.monotonic() - wake_detected_at
+                                            print(f"[JARVIS] First Gemini audio arrived {elapsed:.2f}s after wake detection.")
+                                            first_gemini_audio = True
                                         print(f"[JARVIS] Gemini audio received: {len(data.data)} bytes ({getattr(data, 'mime_type', 'unknown format')}).")
                                         await speaker_queue.put(bytes(data.data))
                             outgoing = getattr(content, "output_transcription", None)
@@ -220,6 +294,21 @@ class RealtimeVoiceWorker(QObject):
                     # consistent 40 ms PCM frames to prevent speaker underruns.
                     frame_bytes = int(self.OUTPUT_RATE * 0.04) * 2
                     while not self._stop_event.is_set():
+                        try:
+                            local_ack = ack_queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            local_ack = None
+                        if local_ack is not None:
+                            speaker_buffer.clear()
+                            self.status_changed.emit("JARVIS SPEAKING")
+                            print("[JARVIS] Playing cached offline acknowledgement.")
+                            ack_started = time.monotonic()
+                            await asyncio.to_thread(output_stream.write, local_ack)
+                            await asyncio.sleep(0.25)
+                            ack_muted.clear()
+                            print(f"[JARVIS] Local acknowledgement completed in {time.monotonic() - ack_started:.2f}s.")
+                            continue
+
                         timed_out = False
                         try:
                             chunk = await asyncio.wait_for(speaker_queue.get(), timeout=0.04)
@@ -254,7 +343,14 @@ class RealtimeVoiceWorker(QObject):
                         if (self._active.is_set() and
                                 time.monotonic() - self._last_activity >= self.idle_sleep_seconds):
                             self._active.clear()
+                            ack_muted.clear()
+                            wake_detected_at = None
                             pre_roll.clear()
+                            while not ack_queue.empty():
+                                try:
+                                    ack_queue.get_nowait()
+                                except asyncio.QueueEmpty:
+                                    break
                             while not speaker_queue.empty():
                                 try:
                                     speaker_queue.get_nowait()
