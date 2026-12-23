@@ -367,7 +367,7 @@ class ArcReactor(QOpenGLWidget):
             device_index=int(os.getenv("JARVIS_MIC_DEVICE", "1")),
             idle_sleep_seconds=int(os.getenv("JARVIS_IDLE_SLEEP_SECONDS", "300")),
             wake_word=os.getenv("JARVIS_WAKE_WORD", "jarvis"),
-            model=os.getenv("GEMINI_LIVE_MODEL", "gemini-4-live"),
+            model=os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"),
             voice=os.getenv("JARVIS_LIVE_VOICE", "Aoede"),
         )
         self.listener.moveToThread(self.listener_thread)
@@ -378,7 +378,8 @@ class ArcReactor(QOpenGLWidget):
         self.listener.finished.connect(self.listener.deleteLater)
         self.listener_thread.finished.connect(self.listener_stopped)
         self.listener_thread.start()
-        self.set_state("thinking")
+        print("[JARVIS] Starting voice engine...")
+        self.set_state("standby")
 
     def on_error(self, message):
         print(f"[JARVIS] {message}")
