@@ -48,6 +48,8 @@ class ArcReactor(QOpenGLWidget):
         self.listener_thread = None
         self.closing = False
         self.gl_ready = False
+        self._torus_lists = {}
+        self._box_lists = {}
 
         settings = QSettings("Vipin", "JARVIS")
         self.first_launch = not settings.value("reactor_assembled", False, type=bool)
@@ -65,7 +67,7 @@ class ArcReactor(QOpenGLWidget):
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
-        self.timer.start(16)
+        self.timer.start(30)  # ~33 FPS: smoother desktop load on integrated graphics
         self.setToolTip("JARVIS · Double-click to start/stop listening · Right-click for options")
 
     def initializeGL(self):
@@ -267,39 +269,56 @@ class ArcReactor(QOpenGLWidget):
         glEnable(GL_LIGHTING)
 
     def _torus(self, radius, tube, color, sides=72, rings=12):
-        glColor4f(*color)
-        glBegin(GL_QUADS)
-        for i in range(rings):
-            u0, u1 = math.tau * i / rings, math.tau * (i + 1) / rings
-            for j in range(sides):
-                v0, v1 = math.tau * j / sides, math.tau * (j + 1) / sides
-                for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1)):
-                    nx, ny, nz = math.cos(u) * math.cos(v), math.sin(u) * math.cos(v), math.sin(v)
-                    glNormal3f(nx, ny, nz)
-                    r = radius + tube * math.cos(v)
-                    glVertex3f(r * math.cos(u), r * math.sin(u), tube * math.sin(v))
-        glEnd()
+        # Compile fixed mesh geometry once; each frame only submits a display-list call.
+        key = (radius, tube, color, sides, rings)
+        display_list = self._torus_lists.get(key)
+        if display_list is None:
+            display_list = glGenLists(1)
+            glNewList(display_list, GL_COMPILE)
+            glColor4f(*color)
+            glBegin(GL_QUADS)
+            for i in range(rings):
+                u0, u1 = math.tau * i / rings, math.tau * (i + 1) / rings
+                for j in range(sides):
+                    v0, v1 = math.tau * j / sides, math.tau * (j + 1) / sides
+                    for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1)):
+                        nx, ny, nz = math.cos(u) * math.cos(v), math.sin(u) * math.cos(v), math.sin(v)
+                        glNormal3f(nx, ny, nz)
+                        r = radius + tube * math.cos(v)
+                        glVertex3f(r * math.cos(u), r * math.sin(u), tube * math.sin(v))
+            glEnd()
+            glEndList()
+            self._torus_lists[key] = display_list
+        glCallList(display_list)
 
     def _box(self, x, y, z, sx, sy, sz, color):
-        glPushMatrix()
-        glTranslatef(x, y, z)
-        glScalef(sx, sy, sz)
-        glColor4f(*color)
-        glBegin(GL_QUADS)
-        faces = [
-            ((0,0,1),((-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1))),
-            ((0,0,-1),((-1,1,-1),(1,1,-1),(1,-1,-1),(-1,-1,-1))),
-            ((1,0,0),((1,-1,-1),(1,1,-1),(1,1,1),(1,-1,1))),
-            ((-1,0,0),((-1,1,-1),(-1,-1,-1),(-1,-1,1),(-1,1,1))),
-            ((0,1,0),((-1,1,-1),(-1,1,1),(1,1,1),(1,1,-1))),
-            ((0,-1,0),((-1,-1,1),(-1,-1,-1),(1,-1,-1),(1,-1,1))),
-        ]
-        for normal, vertices in faces:
-            glNormal3f(*normal)
-            for vertex in vertices:
-                glVertex3f(*vertex)
-        glEnd()
-        glPopMatrix()
+        key = (x, y, z, sx, sy, sz, color)
+        display_list = self._box_lists.get(key)
+        if display_list is None:
+            display_list = glGenLists(1)
+            glNewList(display_list, GL_COMPILE)
+            glPushMatrix()
+            glTranslatef(x, y, z)
+            glScalef(sx, sy, sz)
+            glColor4f(*color)
+            glBegin(GL_QUADS)
+            faces = [
+                ((0,0,1),((-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1))),
+                ((0,0,-1),((-1,1,-1),(1,1,-1),(1,-1,-1),(-1,-1,-1))),
+                ((1,0,0),((1,-1,-1),(1,1,-1),(1,1,1),(1,-1,1))),
+                ((-1,0,0),((-1,1,-1),(-1,-1,-1),(-1,-1,1),(-1,1,1))),
+                ((0,1,0),((-1,1,-1),(-1,1,1),(1,1,1),(1,1,-1))),
+                ((0,-1,0),((-1,-1,1),(-1,-1,-1),(1,-1,-1),(1,-1,1))),
+            ]
+            for normal, vertices in faces:
+                glNormal3f(*normal)
+                for vertex in vertices:
+                    glVertex3f(*vertex)
+            glEnd()
+            glPopMatrix()
+            glEndList()
+            self._box_lists[key] = display_list
+        glCallList(display_list)
 
     def _disc(self, radius, segments, x=0.0, y=0.0, z=0.0):
         glBegin(GL_TRIANGLE_FAN)
