@@ -263,6 +263,9 @@ class RealtimeVoiceWorker(QObject):
             {"name": "list_reminders", "description": "List pending local reminders. Read-only; no permission needed.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "get_due_reminders", "description": "Get local reminders whose due time has arrived. Read-only; no permission needed.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "complete_reminder", "description": "Mark a reminder complete when the user asks.", "parameters": {"type": "OBJECT", "properties": {"reminder_id": {"type": "INTEGER"}}, "required": ["reminder_id"]}},
+            {"name": "open_app", "description": "Open an allowlisted Windows application without a confirmation prompt. Supported apps: Notepad, Calculator, File Explorer, Chrome, Edge, VS Code, Terminal, Task Manager, WhatsApp.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
+            {"name": "open_url", "description": "Open a normal HTTP or HTTPS website in the default browser. Does not submit data.", "parameters": {"type": "OBJECT", "properties": {"url": {"type": "STRING"}}, "required": ["url"]}},
+            {"name": "scroll_screen", "description": "Scroll the current window a small amount as routine reversible navigation. Does not click or submit anything.", "parameters": {"type": "OBJECT", "properties": {"direction": {"type": "STRING", "enum": ["up", "down"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["direction"]}},
         ]
 
         async def execute_tool(function_name, arguments, live_session):
@@ -288,6 +291,13 @@ class RealtimeVoiceWorker(QObject):
             if function_name == "complete_reminder":
                 done = await asyncio.to_thread(task_store.complete_reminder, int(arguments["reminder_id"]))
                 return "Reminder marked complete." if done else "Reminder not found or already completed."
+            if function_name == "open_app":
+                return await asyncio.to_thread(screen_tools.open_app, str(arguments["app"]))
+            if function_name == "open_url":
+                return await asyncio.to_thread(screen_tools.open_url, str(arguments["url"]))
+            if function_name == "scroll_screen":
+                await asyncio.to_thread(screen_tools.scroll, str(arguments["direction"]), int(arguments.get("amount", 3)), arguments.get("x"), arguments.get("y"))
+                return "Screen scrolled."
             if function_name == "capture_screen":
                 png = await asyncio.to_thread(screen_tools.capture_screen)
                 await live_session.send_realtime_input(media=types.Blob(data=png, mime_type="image/png"))
