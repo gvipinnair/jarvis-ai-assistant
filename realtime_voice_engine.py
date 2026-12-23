@@ -370,16 +370,22 @@ class RealtimeVoiceWorker(QObject):
                                             function_call.args,
                                             session,
                                         )
-                                        response_text = str(result)
+                                        response_payload = {
+                                            "status": "ok",
+                                            "retryable": False,
+                                            "message": str(result) or "Operation completed successfully.",
+                                        }
                                     except Exception as tool_error:
-                                        response_text = (
-                                            f"Action not completed: {type(tool_error).__name__}: {tool_error}"
-                                        )
-                                        print(f"[JARVIS] Tool {function_call.name} failed: {response_text}")
+                                        response_payload = {
+                                            "status": "error",
+                                            "retryable": False,
+                                            "message": f"Action not completed: {type(tool_error).__name__}: {tool_error}",
+                                        }
+                                        print(f"[JARVIS] Tool {function_call.name} failed: {response_payload['message']}")
                                     await session.send_tool_response(
                                         function_responses=[{
                                             "name": function_call.name,
-                                            "response": {"result": response_text},
+                                            "response": response_payload,
                                             "id": function_call.id,
                                         }]
                                     )
