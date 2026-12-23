@@ -381,7 +381,7 @@ class ArcReactor(QOpenGLWidget):
         self.listener.moveToThread(self.listener_thread)
         self.listener_thread.started.connect(self.listener.run)
         self.listener.status_changed.connect(self.set_state)
-        self.listener.action_requested.connect(self.show_action_approval)
+        # Desktop permissions are confirmed by spoken Yes/No; no modal popup.
         self.listener.voice_approval_resolved.connect(self.on_voice_approval)
         self.listener.error.connect(self.on_error)
         self.listener.finished.connect(self.listener_thread.quit)
