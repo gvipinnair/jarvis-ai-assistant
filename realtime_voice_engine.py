@@ -265,7 +265,7 @@ class RealtimeVoiceWorker(QObject):
                     # it receives no client messages while local wake-word detection
                     # is running. Send a short SILENCE frame periodically; never send
                     # microphone audio to Gemini until the local wake word activates.
-                    silence = b"\\x00" * (self.CHUNK_FRAMES * 2)
+                    silence = b"\x00" * (self.CHUNK_FRAMES * 2)
                     while not self._stop_event.is_set():
                         if not self._active.is_set():
                             await session.send_realtime_input(
