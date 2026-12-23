@@ -81,9 +81,9 @@ class ArcReactor(QOpenGLWidget):
         glEnable(GL_COLOR_MATERIAL)
         glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE)
         glLightfv(GL_LIGHT0, GL_POSITION, (3.0, 4.0, 6.0, 1.0))
-        glLightfv(GL_LIGHT0, GL_DIFFUSE, (0.82, 0.91, 1.0, 1.0))
-        glLightfv(GL_LIGHT0, GL_SPECULAR, (1.0, 1.0, 1.0, 1.0))
-        glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, (0.9, 0.95, 1.0, 1.0))
+        glLightfv(GL_LIGHT0, GL_DIFFUSE, (1.0, 0.42, 0.30, 1.0))
+        glLightfv(GL_LIGHT0, GL_SPECULAR, (1.0, 0.62, 0.46, 1.0))
+        glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, (1.0, 0.48, 0.34, 1.0))
         glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, 88.0)
         self.gl_ready = True
 
@@ -144,9 +144,9 @@ class ArcReactor(QOpenGLWidget):
             return
 
         # Outer armored housing and concentric machined rings.
-        self._torus(1.38, 0.105, (0.42, 0.52, 0.62, 1.0), 96, 14)
-        self._torus(1.23, 0.045, (0.78, 0.86, 0.94, 1.0), 96, 10)
-        self._torus(1.04, 0.085, (0.22, 0.31, 0.42, 1.0), 88, 12)
+        self._torus(1.38, 0.105, (0.34, 0.12, 0.12, 1.0), 96, 14)
+        self._torus(1.23, 0.045, (0.72, 0.20, 0.16, 1.0), 96, 10)
+        self._torus(1.04, 0.085, (0.20, 0.075, 0.075, 1.0), 88, 12)
 
         # Segmented outer armor, rivets and radial supports.
         glPushMatrix()
@@ -154,25 +154,25 @@ class ArcReactor(QOpenGLWidget):
         for i in range(16):
             glPushMatrix()
             glRotatef(i * 22.5, 0.0, 0.0, 1.0)
-            self._box(1.39, 0.0, 0.0, 0.19, 0.13, 0.13, (0.36, 0.46, 0.58, 1.0))
-            self._box(1.16, 0.0, 0.0, 0.28, 0.045, 0.07, (0.63, 0.72, 0.82, 1.0))
+            self._box(1.39, 0.0, 0.0, 0.19, 0.13, 0.13, (0.38, 0.12, 0.11, 1.0))
+            self._box(1.16, 0.0, 0.0, 0.28, 0.045, 0.07, (0.78, 0.28, 0.20, 1.0))
             glPopMatrix()
         glPopMatrix()
 
         # Inner turbine rings rotate independently for a layered mechanical effect.
         glPushMatrix()
         glRotatef(self.phase * (1.8 if self.state == "thinking" else 0.65), 0.0, 0.0, 1.0)
-        self._torus(0.83, 0.075, (0.53, 0.64, 0.76, 1.0), 80, 12)
+        self._torus(0.83, 0.075, (0.58, 0.16, 0.12, 1.0), 80, 12)
         for i in range(12):
             glPushMatrix()
             glRotatef(i * 30.0, 0.0, 0.0, 1.0)
-            self._box(0.72, 0.0, 0.0, 0.23, 0.055, 0.10, (0.28, 0.39, 0.52, 1.0))
+            self._box(0.72, 0.0, 0.0, 0.23, 0.055, 0.10, (0.30, 0.085, 0.075, 1.0))
             glPopMatrix()
         glPopMatrix()
 
         glPushMatrix()
         glRotatef(-self.phase * 1.25, 0.0, 0.0, 1.0)
-        self._torus(0.57, 0.045, (0.72, 0.82, 0.91, 1.0), 72, 10)
+        self._torus(0.57, 0.045, (0.82, 0.30, 0.20, 1.0), 72, 10)
         self._draw_core(pulse)
         glPopMatrix()
 
@@ -183,12 +183,12 @@ class ArcReactor(QOpenGLWidget):
     def _draw_energy_halo(self, pulse):
         glDisable(GL_LIGHTING)
         color = {
-            "standby": (0.08, 0.42, 0.95),
-            "listening": (0.05, 0.72, 1.0),
-            "thinking": (0.10, 0.42, 1.0),
-            "speaking": (0.25, 0.85, 1.0),
-            "error": (1.0, 0.12, 0.16),
-        }.get(self.state, (0.08, 0.42, 0.95))
+            "standby": (0.85, 0.035, 0.025),
+            "listening": (1.0, 0.12, 0.035),
+            "thinking": (0.72, 0.015, 0.025),
+            "speaking": (1.0, 0.28, 0.08),
+            "error": (0.55, 0.0, 0.015),
+        }.get(self.state, (0.85, 0.035, 0.025))
         glLineWidth(3.0)
         glColor4f(*color, 0.12 + 0.13 * pulse)
         glBegin(GL_LINE_LOOP)
@@ -201,27 +201,27 @@ class ArcReactor(QOpenGLWidget):
     def _draw_core(self, pulse):
         glDisable(GL_LIGHTING)
         # Recessed energy chamber.
-        glColor4f(0.015, 0.10, 0.24, 0.96)
+        glColor4f(0.18, 0.012, 0.018, 0.98)
         self._disc(0.50, 48)
         # Layered triangular emitter with a luminous cyan edge.
         for scale, alpha in ((0.47, 0.22), (0.39, 0.42), (0.30, 0.85)):
-            glColor4f(0.02, 0.55 + 0.25 * pulse, 1.0, alpha)
+            glColor4f(0.72 + 0.28 * pulse, 0.025, 0.015, alpha)
             glBegin(GL_TRIANGLES)
             for i in range(3):
                 a = math.radians(-90 + i * 120)
                 glVertex3f(math.cos(a) * scale, math.sin(a) * scale, 0.09 + (0.47 - scale) * 0.35)
             glEnd()
         glLineWidth(3.0)
-        glColor4f(0.45, 0.92, 1.0, 0.9)
+        glColor4f(1.0, 0.30, 0.16, 0.95)
         glBegin(GL_LINE_LOOP)
         for i in range(3):
             a = math.radians(-90 + i * 120)
             glVertex3f(math.cos(a) * 0.47, math.sin(a) * 0.47, 0.27)
         glEnd()
         # Central plasma lens.
-        glColor4f(0.35, 0.88, 1.0, 0.75 + 0.2 * pulse)
+        glColor4f(1.0, 0.16 + 0.18 * pulse, 0.055, 0.82 + 0.15 * pulse)
         self._disc(0.19 + 0.025 * pulse, 40, z=0.30)
-        glColor4f(0.86, 0.98, 1.0, 0.95)
+        glColor4f(1.0, 0.48, 0.30, 0.98)
         self._disc(0.075, 32, z=0.32)
         glEnable(GL_LIGHTING)
 
@@ -230,9 +230,9 @@ class ArcReactor(QOpenGLWidget):
         for i in range(12):
             a = math.tau * i / 12
             x, y = math.cos(a) * 1.22, math.sin(a) * 1.22
-            glColor4f(0.78, 0.88, 0.98, 0.95)
+            glColor4f(0.92, 0.34, 0.22, 0.98)
             self._disc(0.035, 10, x=x, y=y, z=0.10)
-            glColor4f(0.12, 0.22, 0.34, 1.0)
+            glColor4f(0.16, 0.025, 0.025, 1.0)
             self._disc(0.012, 8, x=x, y=y, z=0.115)
         glEnable(GL_LIGHTING)
 
@@ -244,7 +244,7 @@ class ArcReactor(QOpenGLWidget):
         for i in range(count):
             radius = 1.55 + i * 0.12 + (1.0 - pulse) * 0.12
             alpha = 0.20 + 0.30 * pulse
-            glColor4f(0.12, 0.75, 1.0, alpha)
+            glColor4f(1.0, 0.12, 0.035, alpha)
             glBegin(GL_LINE_LOOP)
             for j in range(72):
                 a = math.tau * j / 72
@@ -261,7 +261,7 @@ class ArcReactor(QOpenGLWidget):
         for angle, start_radius, z, speed in self.particles:
             a = angle + self.phase * 0.012 * speed
             radius = start_radius * (1.0 - ease) + (0.72 + 0.55 * (start_radius / 3.7)) * ease
-            glColor4f(0.15, 0.72 + 0.25 * progress, 1.0, 0.35 + 0.65 * progress)
+            glColor4f(0.82 + 0.18 * progress, 0.045, 0.025, 0.35 + 0.65 * progress)
             glVertex3f(math.cos(a) * radius, math.sin(a) * radius, z * (1.0 - ease))
         glEnd()
         glEnable(GL_LIGHTING)
