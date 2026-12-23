@@ -177,7 +177,6 @@ class RealtimeVoiceWorker(QObject):
                 "type": "session.update",
                 "session": {
                     "type": "realtime",
-                    "model": self.model,
                     "output_modalities": ["audio"],
                     "instructions": SYSTEM_INSTRUCTIONS,
                     "audio": {
