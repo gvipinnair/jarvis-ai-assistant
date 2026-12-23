@@ -9,7 +9,8 @@ import asyncio
 import os
 import threading
 import time
-from collections import deque\nimport numpy as np
+from collections import deque
+import numpy as np
 
 from PySide6.QtCore import QObject, Signal
 
@@ -26,7 +27,11 @@ You are a desktop assistant but do not claim to control apps, files, or the
 computer unless that capability is actually connected and has confirmed success."""
 
 
-class _StopRequested(Exception):\n    """Internal signal used to shut down the asyncio task group."""\n\n\nclass RealtimeVoiceWorker(QObject):
+class _StopRequested(Exception):
+    """Internal signal used to shut down the asyncio task group."""
+
+
+class RealtimeVoiceWorker(QObject):
     """Full-duplex microphone + Gemini Live audio worker."""
 
     status_changed = Signal(str)
@@ -111,13 +116,14 @@ class _StopRequested(Exception):\n    """Internal signal used to shut down the a
             output_stream = await asyncio.to_thread(
                 audio.open, format=pyaudio.paInt16, channels=1,
                 rate=self.OUTPUT_RATE, output=True,
-                frames_per_buffer=1024,
+                frames_per_buffer=960,
             )
 
             async with client.aio.live.connect(model=self.model, config=config) as session:
                 self._session = session
                 mic_queue = asyncio.Queue(maxsize=12)
-                speaker_queue = asyncio.Queue()
+                speaker_queue = asyncio.Queue(maxsize=100)
+                speaker_buffer = bytearray()
                 pre_roll = deque(maxlen=12)  # retain up to 960 ms around wake phrase
                 self._last_activity = time.monotonic()
                 self._active.clear()
@@ -131,7 +137,10 @@ class _StopRequested(Exception):\n    """Internal signal used to shut down the a
                         )
                         if not self._active.is_set():
                             pre_roll.append(pcm)
-                            prediction = await asyncio.to_thread(\n                                wake_model.predict,\n                                np.frombuffer(pcm, dtype=np.int16),\n                            )
+                            prediction = await asyncio.to_thread(
+                                wake_model.predict,
+                                np.frombuffer(pcm, dtype=np.int16),
+                            )
                             score = max(prediction.values()) if prediction else 0.0
                             if score >= float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.55")):
                                 self._active.set()
@@ -168,6 +177,7 @@ class _StopRequested(Exception):\n    """Internal signal used to shut down the a
                                     self._last_activity = time.monotonic()
                                     self.status_changed.emit("THINKING")
                             if getattr(content, "interrupted", False):
+                                speaker_buffer.clear()
                                 while not speaker_queue.empty():
                                     try:
                                         speaker_queue.get_nowait()
@@ -184,13 +194,36 @@ class _StopRequested(Exception):\n    """Internal signal used to shut down the a
                                 self.transcript_ready.emit(outgoing.text.strip())
 
                 async def play_speaker():
+                    # Gemini may deliver uneven audio packet sizes. Buffer into
+                    # consistent 40 ms PCM frames to prevent speaker underruns.
+                    frame_bytes = int(self.OUTPUT_RATE * 0.04) * 2
                     while not self._stop_event.is_set():
-                        pcm = await speaker_queue.get()
-                        if self._active.is_set():
+                        timed_out = False
+                        try:
+                            chunk = await asyncio.wait_for(speaker_queue.get(), timeout=0.04)
+                            speaker_buffer.extend(chunk)
+                        except asyncio.TimeoutError:
+                            timed_out = True
+
+                        if not self._active.is_set():
+                            speaker_buffer.clear()
+                            continue
+
+                        while len(speaker_buffer) >= frame_bytes:
+                            pcm = bytes(speaker_buffer[:frame_bytes])
+                            del speaker_buffer[:frame_bytes]
                             self.status_changed.emit("JARVIS SPEAKING")
                             await asyncio.to_thread(output_stream.write, pcm)
-                            if self._active.is_set():
-                                self.status_changed.emit("LISTENING")
+
+                        # Flush a final short packet after a brief quiet gap.
+                        if timed_out and speaker_buffer:
+                            pcm = bytes(speaker_buffer)
+                            speaker_buffer.clear()
+                            self.status_changed.emit("JARVIS SPEAKING")
+                            await asyncio.to_thread(output_stream.write, pcm)
+
+                        if self._active.is_set() and speaker_queue.empty() and not speaker_buffer:
+                            self.status_changed.emit("LISTENING")
 
                 async def monitor_idle():
                     while not self._stop_event.is_set():
