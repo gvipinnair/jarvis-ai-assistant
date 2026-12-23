@@ -12,7 +12,9 @@ A Windows desktop personal assistant built around Gemini Live speech-to-speech, 
 - Local reminders with timezone-aware due times and proactive spoken alerts while JARVIS is awake and idle.
 - Google Search grounding for current news, weather, sports, prices, and other time-sensitive research. Read-only search does not require desktop permission.
 - Allowlisted app launching and web navigation without a confirmation prompt.
-- Screenshot, clicking, typing, keyboard input, Git writes, code patches, and rollback remain spoken-confirmation actions.
+- Screenshots, clicking, typing and navigation run without prompts; each action is followed by a screenshot so JARVIS can check the result.
+- Spoken confirmation (English, Malayalam or Tamil) is required for consequential clicks, Enter where it may send or execute, typing into a terminal, forgetting a memory, Git writes, code patches and rollback.
+- Retry and action limits stop runaway loops; dropped Gemini sessions reconnect.
 - Unknown tools and unsupported high-impact actions are blocked by default.
 
 ## Full-autonomy architecture
@@ -61,7 +63,7 @@ Use Python 3.12 and PowerShell.
   session context to support continuity. Credential-like phrases are redacted from
   conversation history, and explicit memory saves reject passwords, keys, and tokens.
 - Standby audio is not sent to Gemini; the local wake-word detector runs on-device.
-- Screen capture is not automatic. JARVIS asks before sharing a screenshot with Gemini.
+- While JARVIS works on a desktop task, screenshots are sent to Gemini without asking. Close private windows first.
 - To clear local memory, close JARVIS and remove the local memory.sqlite3 file.
 
 ## Optional Gmail setup
@@ -81,7 +83,7 @@ GitHub Actions runs Python 3.12 syntax checks and core tests on the full-autonom
 
 ## Current limitations
 
-- Gmail OAuth integration and inbox reading are not yet implemented.
+- The Gmail API reads only the one connected account; other accounts are read through the browser.
 - WhatsApp conversation reading and navigation are not yet implemented.
 - Proactive reminders are delivered while JARVIS is awake and idle; a Windows background notification service is planned.
 - Windows microphone, speaker, screen capture, and app launching must be validated on the target PC.

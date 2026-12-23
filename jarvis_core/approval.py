@@ -1,0 +1,103 @@
+"""Spoken confirmation for consequential actions.
+
+A Live API tool call blocks the model until it gets a response, so the assistant
+cannot ask a question while an action is waiting. Instead the action is refused
+with ``ConfirmationRequired``, JARVIS asks aloud, and the stored action is run
+only after the user's next utterance is a clear yes.
+"""
+from __future__ import annotations
+
+import json
+import time
+import unicodedata
+
+APPROVALS = {
+    "yes", "yes jarvis", "yeah", "yep", "yes please", "yes go ahead", "yeah go ahead",
+    "go ahead", "do it", "approve", "approved", "confirm", "proceed", "send it",
+    "yes send it", "sure", "ok", "okay",
+    "അതെ", "ശരി", "ചെയ്തോളൂ", "അയച്ചോളൂ",
+    "ஆமா", "ஆம்", "சரி", "செய்யுங்க", "அனுப்புங்க",
+}
+DENIALS = {
+    "no", "nope", "no thanks", "cancel", "cancel it", "stop", "do not", "dont",
+    "dont do it", "do not do it", "dont send it",
+    "വേണ്ട", "ഇല്ല", "வேண்டாம்", "இல்லை",
+}
+
+
+class ConfirmationRequired(PermissionError):
+    """The action is stored and waits for the user's spoken decision."""
+
+
+def _normalize(text: str) -> str:
+    text = str(text).casefold().replace("'", "").replace("\u2019", "")
+    # Keep letters and combining marks (Malayalam/Tamil vowel signs are marks).
+    kept = "".join(c if unicodedata.category(c)[0] in "LMN" else " " for c in text)
+    return " ".join(kept.split())
+
+
+def _fingerprint(action: str, details: dict) -> str:
+    return json.dumps([action, details], sort_keys=True, default=str)
+
+
+class ConfirmationGate:
+    def __init__(self, timeout_seconds: float = 90.0, clock=time.monotonic):
+        self.timeout_seconds = timeout_seconds
+        self._clock = clock
+        self.clear()
+
+    def clear(self) -> None:
+        self._action = None       # fingerprint awaiting a decision
+        self._call = None         # (tool name, arguments) to replay
+        self._grant = None        # fingerprint allowed exactly once
+        self._heard: list[str] = []
+        self._armed = False       # True once JARVIS finished asking
+        self._created = 0.0
+
+    def authorize(self, action: str, details: dict) -> bool:
+        """Approval callback for the adapters: True, or raise ConfirmationRequired."""
+        wanted = _fingerprint(action, details)
+        if self._grant == wanted:
+            self._grant = None
+            return True
+        self.clear()
+        self._action = wanted
+        self._created = self._clock()
+        print(f"[JARVIS] Confirmation needed for {action}: {details}")
+        raise ConfirmationRequired(
+            f"{action} needs the user's confirmation. Tell the user exactly what will happen "
+            f"({json.dumps(details, ensure_ascii=False, default=str)[:600]}), ask yes or no, "
+            "then wait. After they answer yes, call confirm_pending_action."
+        )
+
+    def bind_call(self, name: str, arguments: dict) -> None:
+        if self._action is not None and self._call is None:
+            self._call = (name, dict(arguments))
+
+    def heard(self, transcript: str) -> None:
+        if self._armed:
+            self._heard.append(str(transcript))
+
+    def turn_complete(self) -> None:
+        """Only speech after JARVIS has asked can count as an answer."""
+        if self._action is not None and not self._armed:
+            self._armed = True
+            self._heard.clear()
+
+    def approve_pending(self) -> tuple[str, dict]:
+        """Return the stored call if the user clearly said yes; otherwise raise."""
+        if self._action is None or self._call is None:
+            raise PermissionError("There is no action waiting for confirmation.")
+        if self._clock() - self._created > self.timeout_seconds:
+            self.clear()
+            raise PermissionError("The confirmation expired. Ask again before retrying.")
+        answer = _normalize("".join(self._heard))
+        if answer in {_normalize(item) for item in DENIALS}:
+            self.clear()
+            raise PermissionError("The user said no. Do not perform the action.")
+        if answer not in {_normalize(item) for item in APPROVALS}:
+            self._heard.clear()
+            raise PermissionError("No clear yes was heard. Ask the user to answer yes or no.")
+        call = self._call
+        self._grant, self._action, self._call = self._action, None, None
+        return call

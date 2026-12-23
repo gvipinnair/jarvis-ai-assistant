@@ -25,8 +25,8 @@ voice interface and the floating Arc Reactor as its desktop presence.
 - **Read-only:** search, recall, status and summaries run without confirmation.
 - **Routine:** allowlisted app launch/navigation, explicit memory writes, and reminder
   management can run when directly requested.
-- **Confirm:** screenshots, clicks, typing, key presses, Git writes, code changes,
-  message/email sending, and other consequential operations require spoken
+- **Confirm:** consequential clicks, Enter where it may send or execute, terminal
+  input, Git writes, code changes and other consequential operations require spoken
   confirmation. External messages must show the exact recipient and content.
 - **Blocked:** unsupported destructive, financial, or security-sensitive actions
   remain unavailable. Unknown tools are blocked by default.

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import time
 import os
+import re
 import shutil
 import subprocess
 import webbrowser
@@ -16,6 +17,21 @@ from typing import Callable, Iterable
 
 
 ApprovalCallback = Callable[[str, dict], bool]
+
+# Model image coordinates are normalized to this range, whatever the resolution.
+COORDINATE_MAX = 1000
+TERMINAL_WINDOWS = ("terminal", "powershell", "command prompt", "cmd.exe", "git bash")
+# Enter can send, pay or execute in these, so it is never treated as plain navigation.
+SENSITIVE_WINDOWS = TERMINAL_WINDOWS + (
+    "whatsapp", "gmail", "outlook", "mail", "teams", "slack", "telegram", "discord",
+    "messenger", "instagram", "pay", "bank", "checkout", "cart",
+)
+WINDOW_TITLES = {
+    "chrome": "Google Chrome", "google chrome": "Google Chrome",
+    "edge": "Edge", "microsoft edge": "Edge",
+    "notepad": "Notepad", "calculator": "Calculator", "whatsapp": "WhatsApp",
+    "vscode": "Visual Studio Code", "visual studio code": "Visual Studio Code",
+}
 
 
 class ScreenControlError(RuntimeError):
@@ -27,7 +43,7 @@ class ScreenController:
 
     def __init__(self, approval_callback: ApprovalCallback | None = None):
         self._approval_callback = approval_callback
-        self._last_capture_size: tuple[int, int] | None = None
+        self._has_capture = False
 
     @staticmethod
     def _enable_windows_dpi_awareness() -> None:
@@ -49,21 +65,36 @@ class ScreenController:
                 except Exception:
                     pass
 
-    def _map_capture_coordinates(self, x: int, y: int, width: int, height: int) -> tuple[int, int]:
-        """Map coordinates from the latest screenshot into the current desktop space."""
-        source = self._last_capture_size
-        if source is None:
+    def _map_coordinates(self, x: int, y: int, width: int, height: int) -> tuple[int, int]:
+        """Map 0-1000 image coordinates onto the current desktop."""
+        if not self._has_capture:
             raise ScreenControlError("Capture the screen immediately before clicking or scrolling.")
-        source_width, source_height = source
-        if not (0 <= int(x) < source_width and 0 <= int(y) < source_height):
-            raise ValueError(
-                f"Coordinates ({x}, {y}) are outside the latest screenshot "
-                f"({source_width}x{source_height})."
-            )
-        # Pixel-center scaling avoids landing one pixel beyond the right/bottom edge.
-        mapped_x = min(width - 1, max(0, round((int(x) + 0.5) * width / source_width - 0.5)))
-        mapped_y = min(height - 1, max(0, round((int(y) + 0.5) * height / source_height - 0.5)))
-        return mapped_x, mapped_y
+        if not (0 <= int(x) <= COORDINATE_MAX and 0 <= int(y) <= COORDINATE_MAX):
+            raise ValueError(f"Coordinates ({x}, {y}) must be between 0 and {COORDINATE_MAX}.")
+        return (
+            round(int(x) * (width - 1) / COORDINATE_MAX),
+            round(int(y) * (height - 1) / COORDINATE_MAX),
+        )
+
+    @staticmethod
+    def foreground_window_title() -> str:
+        """Title of the focused window, or an empty string when unknown."""
+        if os.name != "nt":
+            return ""
+        try:
+            import ctypes
+            user32 = ctypes.windll.user32
+            handle = user32.GetForegroundWindow()
+            buffer = ctypes.create_unicode_buffer(512)
+            user32.GetWindowTextW(handle, buffer, 512)
+            return buffer.value
+        except Exception:
+            return ""
+
+    @staticmethod
+    def _matches(title: str, words: tuple[str, ...]) -> bool:
+        lowered = title.lower()
+        return any(re.search(rf"\b{re.escape(word)}\b", lowered) for word in words)
 
     def _confirm_consequential(self, action: str, details: dict) -> None:
         callback = self._approval_callback
@@ -91,19 +122,15 @@ class ScreenController:
         return pyautogui, mss, Image, pyperclip
 
     def capture_screen(self) -> bytes:
-        """Capture the display and remember its exact pixel dimensions for later clicks."""
+        """Capture the primary display as a JPEG."""
         pyautogui, _, _, _ = self._desktop_modules()
         import io
 
-        screenshot = pyautogui.screenshot()
-        self._last_capture_size = (int(screenshot.width), int(screenshot.height))
-        current = pyautogui.size()
-        print(
-            f"[JARVIS] Display detected: screenshot={screenshot.width}x{screenshot.height}, "
-            f"desktop={current.width}x{current.height}"
-        )
+        screenshot = pyautogui.screenshot().convert("RGB")
+        screenshot.thumbnail((1920, 1920))
         output = io.BytesIO()
-        screenshot.save(output, format="PNG")
+        screenshot.save(output, format="JPEG", quality=85)
+        self._has_capture = True
         return output.getvalue()
 
     def click(self, x: int, y: int, button: str = "left", consequential: bool = False) -> None:
@@ -119,13 +146,8 @@ class ScreenController:
             )
         pyautogui, _, _, _ = self._desktop_modules()
         current = pyautogui.size()
-        mapped_x, mapped_y = self._map_capture_coordinates(
-            int(x), int(y), int(current.width), int(current.height)
-        )
-        print(
-            f"[JARVIS] Click coordinate mapped: screenshot=({x},{y}) -> "
-            f"desktop=({mapped_x},{mapped_y}); current={current.width}x{current.height}"
-        )
+        mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        print(f"[JARVIS] Click ({x},{y})/1000 -> desktop ({mapped_x},{mapped_y})")
         pyautogui.click(x=mapped_x, y=mapped_y, button=button)
 
     def type_text(self, text: str) -> None:
@@ -134,6 +156,9 @@ class ScreenController:
             raise ValueError("Text must be a non-empty string.")
         if len(text) > 4000:
             raise ValueError("Text is too long for a single approved typing action.")
+        title = self.foreground_window_title()
+        if self._matches(title, TERMINAL_WINDOWS):
+            self._confirm_consequential("type_in_terminal", {"window": title, "text": text})
         pyautogui, _, _, pyperclip = self._desktop_modules()
         previous_clipboard = None
         try:
@@ -151,8 +176,12 @@ class ScreenController:
                 except Exception:
                     pass
 
-    def press_key(self, key: str) -> None:
-        """Press an allowlisted key; Enter requires approval because it may submit or send."""
+    def press_key(self, key: str, intent: str = "submit") -> None:
+        """Press an allowlisted key.
+
+        Enter needs approval unless it is only for searching or navigating and the
+        focused window is known and cannot send, pay or execute.
+        """
         allowed = {
             "enter", "tab", "esc", "escape", "space", "backspace", "delete",
             "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
@@ -161,10 +190,14 @@ class ScreenController:
         if normalized not in allowed:
             raise ValueError("That key is not in the JARVIS single-key allowlist.")
         if normalized == "enter":
-            self._confirm_consequential(
-                "press_enter",
-                {"key": normalized, "may_submit_or_send": True},
+            title = self.foreground_window_title()
+            harmless = (
+                str(intent).lower() in {"search", "navigate"}
+                and bool(title)
+                and not self._matches(title, SENSITIVE_WINDOWS)
             )
+            if not harmless:
+                self._confirm_consequential("press_enter", {"window": title, "may_submit_or_send": True})
         pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.press(normalized)
 
@@ -179,13 +212,25 @@ class ScreenController:
             raise ValueError("Hotkey is not in the JARVIS allowlist.")
         if {"ctrl", "alt", "delete"}.issubset(set(normalized)):
             raise ValueError("Secure system key combinations are blocked.")
-        if "enter" in normalized and ("ctrl" in normalized or "alt" in normalized):
-            self._confirm_consequential(
-                "submit_shortcut",
-                {"keys": list(normalized), "may_submit_or_send": True},
-            )
         pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.hotkey(*normalized)
+
+    @staticmethod
+    def _focus_window(title: str) -> bool:
+        """Bring an already open window forward instead of launching another."""
+        if os.name != "nt":
+            return False
+        try:
+            import pyautogui
+            for window in pyautogui.getWindowsWithTitle(title):
+                if window.isMinimized:
+                    window.restore()
+                window.activate()
+                return True
+        except Exception:
+            # Windows can refuse focus changes; fall back to launching.
+            return False
+        return False
 
     def open_app(self, app: str) -> str:
         """Launch only a fixed set of common desktop applications."""
@@ -204,6 +249,8 @@ class ScreenController:
             "terminal": "wt.exe",
             "task manager": "taskmgr.exe",
         }
+        if name in WINDOW_TITLES and self._focus_window(WINDOW_TITLES[name]):
+            return f"Switched to the open {name} window."
         if name == "whatsapp":
             if os.name != "nt" or not webbrowser.open("whatsapp://", new=1):
                 raise ScreenControlError("WhatsApp could not be opened through its registered Windows app link.")
@@ -269,7 +316,5 @@ class ScreenController:
         if x is None or y is None:
             raise ValueError("Both x and y coordinates are required together.")
         current = pyautogui.size()
-        mapped_x, mapped_y = self._map_capture_coordinates(
-            int(x), int(y), int(current.width), int(current.height)
-        )
+        mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
         pyautogui.scroll(clicks, x=mapped_x, y=mapped_y)

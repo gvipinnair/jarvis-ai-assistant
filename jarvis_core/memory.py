@@ -93,6 +93,12 @@ class MemoryStore:
             ).fetchone()
             return int(row["id"])
 
+    def forget(self, memory_id: int) -> bool:
+        with self._lock:
+            cur = self._db.execute("DELETE FROM memories WHERE id=?", (int(memory_id),))
+            self._db.commit()
+            return cur.rowcount == 1
+
     def recall(self, query: str = "", limit: int = 8) -> list[dict]:
         limit = max(1, min(int(limit), 20))
         terms = [t for t in re.findall(r"[\w'-]{2,}", str(query).lower())[:8]]

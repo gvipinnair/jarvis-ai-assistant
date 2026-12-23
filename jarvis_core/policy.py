@@ -24,6 +24,8 @@ class AutonomyPolicy:
         "gmail_read_message": ActionLevel.READ_ONLY,
         "read_project_file": ActionLevel.CONFIRM,
         "remember_fact": ActionLevel.ROUTINE,
+        "forget_memory": ActionLevel.CONFIRM,
+        "confirm_pending_action": ActionLevel.ROUTINE,
         "create_reminder": ActionLevel.ROUTINE,
         "complete_reminder": ActionLevel.ROUTINE,
         "open_app": ActionLevel.ROUTINE,

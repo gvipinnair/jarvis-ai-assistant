@@ -73,7 +73,8 @@ class AutonomyPolicyTests(unittest.TestCase):
     def test_read_only_and_sensitive_actions_have_distinct_levels(self):
         self.assertEqual(AutonomyPolicy.level_for("recall_memory"), ActionLevel.READ_ONLY)
         self.assertEqual(AutonomyPolicy.level_for("create_reminder"), ActionLevel.ROUTINE)
-        self.assertEqual(AutonomyPolicy.level_for("type_text"), ActionLevel.CONFIRM)
+        self.assertEqual(AutonomyPolicy.level_for("type_text"), ActionLevel.ROUTINE)
+        self.assertEqual(AutonomyPolicy.level_for("git_push"), ActionLevel.CONFIRM)
         self.assertEqual(AutonomyPolicy.level_for("send_email"), ActionLevel.BLOCKED)
 
 
