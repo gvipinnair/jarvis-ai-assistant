@@ -1,8 +1,7 @@
-"""Permission-gated Windows desktop controls for JARVIS.
+"""Windows desktop adapters with allowlisted routine navigation and guarded input.
 
-No screen capture or input action is permitted unless the caller supplies an
-approval callback and that callback explicitly returns True for that action.
-The realtime voice worker uses confirmations for consequential input; allowlisted app launch and scrolling are routine actions.
+App launch, HTTP(S) navigation, and bounded scrolling are routine actions. Screen
+capture and consequential input require an explicit spoken approval callback.
 """
 from __future__ import annotations
 
