@@ -29,9 +29,13 @@ class TaskStore:
                     due_at TEXT NOT NULL,
                     created_at TEXT NOT NULL,
                     status TEXT NOT NULL DEFAULT 'pending',
-                    completed_at TEXT
+                    completed_at TEXT,
+                    notified_at TEXT
                 )
             """)
+            columns = {row["name"] for row in self._db.execute("PRAGMA table_info(reminders)")}
+            if "notified_at" not in columns:
+                self._db.execute("ALTER TABLE reminders ADD COLUMN notified_at TEXT")
             self._db.execute("CREATE INDEX IF NOT EXISTS idx_reminders_due ON reminders(status, due_at)")
             self._db.commit()
 
@@ -78,6 +82,26 @@ class TaskStore:
                 (now, max(1, min(int(limit), 20))),
             ).fetchall()
         return [dict(row) for row in rows]
+
+
+    def claim_due_reminders(self, limit: int = 10) -> list[dict]:
+        """Atomically return due reminders once so the proactive loop won't repeat them."""
+        now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+        with self._lock:
+            rows = self._db.execute(
+                "SELECT * FROM reminders WHERE status='pending' AND due_at<=? AND notified_at IS NULL ORDER BY due_at LIMIT ?",
+                (now, max(1, min(int(limit), 20))),
+            ).fetchall()
+            items = [dict(row) for row in rows]
+            if items:
+                ids = [item["id"] for item in items]
+                placeholders = ",".join("?" for _ in ids)
+                self._db.execute(
+                    f"UPDATE reminders SET notified_at=? WHERE id IN ({placeholders})",
+                    (now, *ids),
+                )
+                self._db.commit()
+            return items
 
     def complete_reminder(self, reminder_id: int) -> bool:
         completed = datetime.now(timezone.utc).isoformat(timespec="seconds")
