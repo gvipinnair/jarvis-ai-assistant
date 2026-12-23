@@ -77,6 +77,25 @@ class GitAccess:
         self._authorize("git_pull", {"remote": remote, "branch": branch, "mode": "fast-forward-only"})
         return self._run(["pull", "--ff-only", remote, branch], timeout=120)
 
+    def stage_files(self, paths: list[str]) -> str:
+        if not paths or len(paths) > 30:
+            raise ValueError("Select between 1 and 30 explicit files.")
+        safe_paths = []
+        for value in paths:
+            candidate = Path(value)
+            if candidate.is_absolute() or ".." in candidate.parts or not candidate.parts:
+                raise PermissionError("Unsafe Git path.")
+            name = candidate.name.lower()
+            parts = {part.lower() for part in candidate.parts}
+            if name.startswith(".env") or name in {"id_rsa", "id_ed25519", "credentials.json", "service-account.json"} or name.endswith((".pem", ".key", ".p12", ".pfx")) or parts.intersection({"secrets", "credentials", "keys", ".git"}):
+                raise PermissionError("Refusing to stage an environment or credential file.")
+            resolved = (self.repository / candidate).resolve()
+            if self.repository not in resolved.parents or not resolved.is_file():
+                raise ValueError(f"File is missing or outside the repository: {value}")
+            safe_paths.append(candidate.as_posix())
+        self._authorize("git_stage_files", {"files": safe_paths})
+        return self._run(["add", "--", *safe_paths], timeout=60)
+
     def commit_staged(self, message: str) -> str:
         if not message.strip() or len(message) > 160:
             raise ValueError("Commit message must be 1–160 characters.")
