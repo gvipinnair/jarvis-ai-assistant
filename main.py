@@ -1,4 +1,4 @@
-"""Floating JARVIS desktop companion with an animated arc reactor."""
+"""Floating JARVIS desktop companion with a real-time 3D Arc Reactor."""
 
 from __future__ import annotations
 
@@ -8,23 +8,23 @@ import random
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QPointF, QSettings, Qt, QThread, QTimer
-from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QRadialGradient
-from PySide6.QtWidgets import QApplication, QMenu, QWidget
+from PySide6.QtCore import QPoint, Qt, QSettings, QThread, QTimer
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QApplication, QMenu
+from PySide6.QtOpenGLWidgets import QOpenGLWidget
+from PySide6.QtGui import QSurfaceFormat
 from dotenv import load_dotenv
 
 load_dotenv()
 
+from OpenGL.GL import *
 from realtime_voice_engine import RealtimeVoiceWorker
 
-ROOT = Path(__file__).resolve().parent
-REACTOR_IMAGE = ROOT / "assets" / "arc_reactor.png"
 
+class ArcReactor(QOpenGLWidget):
+    """Transparent, draggable OpenGL reactor with state-driven 3D animation."""
 
-class ArcReactor(QWidget):
-    """Small transparent, draggable reactor. The approved artwork is never redrawn."""
-
-    SIZE = 220
+    SIZE = 260
 
     def __init__(self):
         super().__init__()
@@ -36,9 +36,9 @@ class ArcReactor(QWidget):
         )
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setAutoFillBackground(False)
         self.setFixedSize(self.SIZE, self.SIZE)
 
-        self.pixmap = QPixmap(str(REACTOR_IMAGE)) if REACTOR_IMAGE.exists() else QPixmap()
         self.state = "standby"
         self.phase = 0.0
         self.assembly = 0.0
@@ -47,33 +47,64 @@ class ArcReactor(QWidget):
         self.listener = None
         self.listener_thread = None
         self.closing = False
+        self.gl_ready = False
 
         settings = QSettings("Vipin", "JARVIS")
         self.first_launch = not settings.value("reactor_assembled", False, type=bool)
         settings.setValue("reactor_assembled", True)
+        if not self.first_launch:
+            self.assembly = 1.0
+            self.assembling = False
+
+        self.particles = []
+        rng = random.Random(731)
+        for i in range(180):
+            angle = rng.random() * math.tau
+            radius = rng.uniform(2.0, 3.7)
+            self.particles.append((angle, radius, rng.uniform(-0.65, 0.65), rng.uniform(1.0, 3.0)))
 
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.tick)
         self.timer.start(16)
-        self.assembly_timer = QTimer(self)
-        self.assembly_timer.timeout.connect(self.advance_assembly)
-        if self.first_launch:
-            self.assembly_timer.start(16)
-        else:
-            self.assembling = False
-            self.assembly = 1.0
-
         self.setToolTip("JARVIS · Double-click to start/stop listening · Right-click for options")
 
-    def tick(self):
-        self.phase = (self.phase + (4.0 if self.state == "thinking" else 0.7)) % 360.0
-        self.update()
+    def initializeGL(self):
+        glClearColor(0.0, 0.0, 0.0, 0.0)
+        glEnable(GL_DEPTH_TEST)
+        glDepthFunc(GL_LEQUAL)
+        glEnable(GL_BLEND)
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA)
+        glEnable(GL_LINE_SMOOTH)
+        glEnable(GL_POINT_SMOOTH)
+        glEnable(GL_LIGHTING)
+        glEnable(GL_LIGHT0)
+        glEnable(GL_COLOR_MATERIAL)
+        glColorMaterial(GL_FRONT_AND_BACK, GL_AMBIENT_AND_DIFFUSE)
+        glLightfv(GL_LIGHT0, GL_POSITION, (3.0, 4.0, 6.0, 1.0))
+        glLightfv(GL_LIGHT0, GL_DIFFUSE, (0.82, 0.91, 1.0, 1.0))
+        glLightfv(GL_LIGHT0, GL_SPECULAR, (1.0, 1.0, 1.0, 1.0))
+        glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, (0.9, 0.95, 1.0, 1.0))
+        glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, 88.0)
+        self.gl_ready = True
 
-    def advance_assembly(self):
-        self.assembly = min(1.0, self.assembly + 0.018)
-        if self.assembly >= 1.0:
-            self.assembly_timer.stop()
-            self.assembling = False
+    def resizeGL(self, width, height):
+        glViewport(0, 0, max(1, width), max(1, height))
+        glMatrixMode(GL_PROJECTION)
+        glLoadIdentity()
+        aspect = max(1.0, width / max(1.0, float(height)))
+        near = 0.1
+        top = near * math.tan(math.radians(38.0))
+        right = top * aspect
+        glFrustum(-right, right, -top, top, near, 40.0)
+        glMatrixMode(GL_MODELVIEW)
+
+    def tick(self):
+        speed = {"standby": 0.42, "listening": 0.8, "thinking": 2.7, "speaking": 1.25}.get(self.state, 0.25)
+        self.phase = (self.phase + speed) % 360.0
+        if self.assembling:
+            self.assembly = min(1.0, self.assembly + 0.012)
+            if self.assembly >= 1.0:
+                self.assembling = False
         self.update()
 
     def set_state(self, value):
@@ -90,90 +121,193 @@ class ArcReactor(QWidget):
             self.state = "standby"
         self.update()
 
-    def paintEvent(self, _event):
-        p = QPainter(self)
-        p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
-        center = QPointF(self.width() / 2, self.height() / 2)
-        glow = {
-            "standby": QColor(35, 150, 255, 65),
-            "listening": QColor(30, 205, 255, 105),
-            "thinking": QColor(55, 150, 255, 125),
-            "speaking": QColor(120, 225, 255, 155),
-            "error": QColor(255, 65, 75, 125),
-        }.get(self.state, QColor(40, 160, 255, 70))
-
-        pulse = 0.82 + 0.18 * math.sin(math.radians(self.phase * 2.0))
-        glow.setAlpha(int(glow.alpha() * pulse))
-        grad = QRadialGradient(center, 108)
-        grad.setColorAt(0.0, glow)
-        grad.setColorAt(0.55, QColor(glow.red(), glow.green(), glow.blue(), 25))
-        grad.setColorAt(1.0, QColor(0, 0, 0, 0))
-        p.setPen(Qt.PenStyle.NoPen)
-        p.setBrush(grad)
-        p.drawEllipse(QPointF(center), 108, 108)
-
-        if self.assembling:
-            self.draw_assembly(p, center)
+    def paintGL(self):
+        glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)
+        if not self.gl_ready:
             return
 
-        if self.pixmap.isNull():
-            self.draw_missing_asset(p, center)
-            return
+        glMatrixMode(GL_MODELVIEW)
+        glLoadIdentity()
+        glTranslatef(0.0, 0.0, -6.1)
+        glRotatef(-18.0, 1.0, 0.0, 0.0)
+        glRotatef(self.phase * (1.0 if self.state == "thinking" else 0.34), 0.0, 0.0, 1.0)
 
-        p.save()
-        p.translate(center)
-        if self.state == "thinking":
-            p.rotate(self.phase * 0.8)
-        side = 184
-        p.setOpacity(0.96)
-        p.drawPixmap(-side // 2, -side // 2, side, side, self.pixmap)
-        p.restore()
-
+        pulse = 0.78 + 0.22 * math.sin(math.radians(self.phase * 3.0))
         if self.state == "speaking":
-            for i in range(3):
-                alpha = int(105 * (0.45 + 0.55 * math.sin(math.radians(self.phase * 2 + i * 120)) ** 2))
-                c = QColor(65, 210, 255, alpha)
-                p.setBrush(Qt.BrushStyle.NoBrush)
-                p.setPen(QPen(c, 2.0))
-                p.drawEllipse(QPointF(center), 94 + i * 5, 94 + i * 5)
+            pulse = 0.68 + 0.32 * abs(math.sin(math.radians(self.phase * 5.0)))
         elif self.state == "listening":
-            p.setBrush(Qt.BrushStyle.NoBrush)
-            p.setPen(QPen(QColor(70, 215, 255, int(100 + 70 * pulse)), 2))
-            p.drawEllipse(QPointF(center), 96, 96)
+            pulse = 0.72 + 0.28 * abs(math.sin(math.radians(self.phase * 2.4)))
 
-    def draw_assembly(self, p, center):
+        self._draw_energy_halo(pulse)
+        if self.assembling:
+            self._draw_assembly()
+            return
+
+        # Outer armored housing and concentric machined rings.
+        self._torus(1.38, 0.105, (0.42, 0.52, 0.62, 1.0), 96, 14)
+        self._torus(1.23, 0.045, (0.78, 0.86, 0.94, 1.0), 96, 10)
+        self._torus(1.04, 0.085, (0.22, 0.31, 0.42, 1.0), 88, 12)
+
+        # Segmented outer armor, rivets and radial supports.
+        glPushMatrix()
+        glRotatef(-self.phase * 0.55, 0.0, 0.0, 1.0)
+        for i in range(16):
+            glPushMatrix()
+            glRotatef(i * 22.5, 0.0, 0.0, 1.0)
+            self._box(1.39, 0.0, 0.0, 0.19, 0.13, 0.13, (0.36, 0.46, 0.58, 1.0))
+            self._box(1.16, 0.0, 0.0, 0.28, 0.045, 0.07, (0.63, 0.72, 0.82, 1.0))
+            glPopMatrix()
+        glPopMatrix()
+
+        # Inner turbine rings rotate independently for a layered mechanical effect.
+        glPushMatrix()
+        glRotatef(self.phase * (1.8 if self.state == "thinking" else 0.65), 0.0, 0.0, 1.0)
+        self._torus(0.83, 0.075, (0.53, 0.64, 0.76, 1.0), 80, 12)
+        for i in range(12):
+            glPushMatrix()
+            glRotatef(i * 30.0, 0.0, 0.0, 1.0)
+            self._box(0.72, 0.0, 0.0, 0.23, 0.055, 0.10, (0.28, 0.39, 0.52, 1.0))
+            glPopMatrix()
+        glPopMatrix()
+
+        glPushMatrix()
+        glRotatef(-self.phase * 1.25, 0.0, 0.0, 1.0)
+        self._torus(0.57, 0.045, (0.72, 0.82, 0.91, 1.0), 72, 10)
+        self._draw_core(pulse)
+        glPopMatrix()
+
+        # Small fasteners around the faceplate.
+        self._draw_bolts()
+        self._draw_state_ripples(pulse)
+
+    def _draw_energy_halo(self, pulse):
+        glDisable(GL_LIGHTING)
+        color = {
+            "standby": (0.08, 0.42, 0.95),
+            "listening": (0.05, 0.72, 1.0),
+            "thinking": (0.10, 0.42, 1.0),
+            "speaking": (0.25, 0.85, 1.0),
+            "error": (1.0, 0.12, 0.16),
+        }.get(self.state, (0.08, 0.42, 0.95))
+        glLineWidth(3.0)
+        glColor4f(*color, 0.12 + 0.13 * pulse)
+        glBegin(GL_LINE_LOOP)
+        for i in range(100):
+            a = math.tau * i / 100
+            glVertex3f(math.cos(a) * (1.72 + pulse * 0.05), math.sin(a) * (1.72 + pulse * 0.05), -0.18)
+        glEnd()
+        glEnable(GL_LIGHTING)
+
+    def _draw_core(self, pulse):
+        glDisable(GL_LIGHTING)
+        # Recessed energy chamber.
+        glColor4f(0.015, 0.10, 0.24, 0.96)
+        self._disc(0.50, 48)
+        # Layered triangular emitter with a luminous cyan edge.
+        for scale, alpha in ((0.47, 0.22), (0.39, 0.42), (0.30, 0.85)):
+            glColor4f(0.02, 0.55 + 0.25 * pulse, 1.0, alpha)
+            glBegin(GL_TRIANGLES)
+            for i in range(3):
+                a = math.radians(-90 + i * 120)
+                glVertex3f(math.cos(a) * scale, math.sin(a) * scale, 0.09 + (0.47 - scale) * 0.35)
+            glEnd()
+        glLineWidth(3.0)
+        glColor4f(0.45, 0.92, 1.0, 0.9)
+        glBegin(GL_LINE_LOOP)
+        for i in range(3):
+            a = math.radians(-90 + i * 120)
+            glVertex3f(math.cos(a) * 0.47, math.sin(a) * 0.47, 0.27)
+        glEnd()
+        # Central plasma lens.
+        glColor4f(0.35, 0.88, 1.0, 0.75 + 0.2 * pulse)
+        self._disc(0.19 + 0.025 * pulse, 40, z=0.30)
+        glColor4f(0.86, 0.98, 1.0, 0.95)
+        self._disc(0.075, 32, z=0.32)
+        glEnable(GL_LIGHTING)
+
+    def _draw_bolts(self):
+        glDisable(GL_LIGHTING)
+        for i in range(12):
+            a = math.tau * i / 12
+            x, y = math.cos(a) * 1.22, math.sin(a) * 1.22
+            glColor4f(0.78, 0.88, 0.98, 0.95)
+            self._disc(0.035, 10, x=x, y=y, z=0.10)
+            glColor4f(0.12, 0.22, 0.34, 1.0)
+            self._disc(0.012, 8, x=x, y=y, z=0.115)
+        glEnable(GL_LIGHTING)
+
+    def _draw_state_ripples(self, pulse):
+        if self.state not in ("listening", "speaking"):
+            return
+        glDisable(GL_LIGHTING)
+        count = 3 if self.state == "speaking" else 1
+        for i in range(count):
+            radius = 1.55 + i * 0.12 + (1.0 - pulse) * 0.12
+            alpha = 0.20 + 0.30 * pulse
+            glColor4f(0.12, 0.75, 1.0, alpha)
+            glBegin(GL_LINE_LOOP)
+            for j in range(72):
+                a = math.tau * j / 72
+                glVertex3f(math.cos(a) * radius, math.sin(a) * radius, 0.05)
+            glEnd()
+        glEnable(GL_LIGHTING)
+
+    def _draw_assembly(self):
         progress = self.assembly
         ease = progress * progress * (3.0 - 2.0 * progress)
-        p.save()
-        for i in range(92):
-            angle = i * 2.399963229728653
-            target_r = 24 + (i % 8) * 8
-            start_r = 150 + (i % 5) * 25
-            r = start_r * (1.0 - ease) + target_r * ease
-            x = center.x() + math.cos(angle) * r
-            y = center.y() + math.sin(angle) * r
-            size = 1.2 + (i % 4) * 0.65
-            alpha = int(255 * (0.35 + 0.65 * math.sin(i * 1.7 + progress * 8) ** 2))
-            color = QColor(65, 195 + (i % 3) * 20, 255, alpha)
-            p.setPen(Qt.PenStyle.NoPen)
-            p.setBrush(color)
-            p.drawEllipse(QPointF(x, y), size, size)
-            if i % 3 == 0:
-                p.setPen(QPen(QColor(75, 190, 255, int(alpha * 0.45)), 1))
-                p.drawLine(QPointF(x, y), QPointF(center.x() + math.cos(angle) * (r + 9), center.y() + math.sin(angle) * (r + 9)))
-        p.restore()
-        if progress > 0.78 and not self.pixmap.isNull():
-            p.setOpacity((progress - 0.78) / 0.22)
-            side = 184
-            p.drawPixmap(int(center.x() - side / 2), int(center.y() - side / 2), side, side, self.pixmap)
+        glDisable(GL_LIGHTING)
+        glPointSize(3.0)
+        glBegin(GL_POINTS)
+        for angle, start_radius, z, speed in self.particles:
+            a = angle + self.phase * 0.012 * speed
+            radius = start_radius * (1.0 - ease) + (0.72 + 0.55 * (start_radius / 3.7)) * ease
+            glColor4f(0.15, 0.72 + 0.25 * progress, 1.0, 0.35 + 0.65 * progress)
+            glVertex3f(math.cos(a) * radius, math.sin(a) * radius, z * (1.0 - ease))
+        glEnd()
+        glEnable(GL_LIGHTING)
 
-    def draw_missing_asset(self, p, center):
-        p.setPen(QPen(QColor(65, 190, 255, 220), 3))
-        p.setBrush(QColor(5, 20, 35, 180))
-        p.drawEllipse(center, 72, 72)
-        p.setPen(QColor(220, 245, 255))
-        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "ADD\\nassets/arc_reactor.png")
+    def _torus(self, radius, tube, color, sides=72, rings=12):
+        glColor4f(*color)
+        glBegin(GL_QUADS)
+        for i in range(rings):
+            u0, u1 = math.tau * i / rings, math.tau * (i + 1) / rings
+            for j in range(sides):
+                v0, v1 = math.tau * j / sides, math.tau * (j + 1) / sides
+                for u, v in ((u0, v0), (u1, v0), (u1, v1), (u0, v1)):
+                    nx, ny, nz = math.cos(u) * math.cos(v), math.sin(u) * math.cos(v), math.sin(v)
+                    glNormal3f(nx, ny, nz)
+                    r = radius + tube * math.cos(v)
+                    glVertex3f(r * math.cos(u), r * math.sin(u), tube * math.sin(v))
+        glEnd()
+
+    def _box(self, x, y, z, sx, sy, sz, color):
+        glPushMatrix()
+        glTranslatef(x, y, z)
+        glScalef(sx, sy, sz)
+        glColor4f(*color)
+        glBegin(GL_QUADS)
+        faces = [
+            ((0,0,1),((-1,-1,1),(1,-1,1),(1,1,1),(-1,1,1))),
+            ((0,0,-1),((-1,1,-1),(1,1,-1),(1,-1,-1),(-1,-1,-1))),
+            ((1,0,0),((1,-1,-1),(1,1,-1),(1,1,1),(1,-1,1))),
+            ((-1,0,0),((-1,1,-1),(-1,-1,-1),(-1,-1,1),(-1,1,1))),
+            ((0,1,0),((-1,1,-1),(-1,1,1),(1,1,1),(1,1,-1))),
+            ((0,-1,0),((-1,-1,1),(-1,-1,-1),(1,-1,-1),(1,-1,1))),
+        ]
+        for normal, vertices in faces:
+            glNormal3f(*normal)
+            for vertex in vertices:
+                glVertex3f(*vertex)
+        glEnd()
+        glPopMatrix()
+
+    def _disc(self, radius, segments, x=0.0, y=0.0, z=0.0):
+        glBegin(GL_TRIANGLE_FAN)
+        glVertex3f(x, y, z)
+        for i in range(segments + 1):
+            a = math.tau * i / segments
+            glVertex3f(x + math.cos(a) * radius, y + math.sin(a) * radius, z)
+        glEnd()
 
     def mousePressEvent(self, event):
         if event.button() == Qt.MouseButton.LeftButton:
@@ -209,7 +343,6 @@ class ArcReactor(QWidget):
     def start_listener(self):
         if self.listener_thread is not None or self.closing:
             return
-
         self.listener_thread = QThread(self)
         self.listener = RealtimeVoiceWorker(
             device_index=int(os.getenv("JARVIS_MIC_DEVICE", "1")),
@@ -250,6 +383,13 @@ class ArcReactor(QWidget):
 
 
 if __name__ == "__main__":
+    fmt = QSurfaceFormat()
+    fmt.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)
+    fmt.setVersion(2, 1)
+    fmt.setProfile(QSurfaceFormat.OpenGLContextProfile.CompatibilityProfile)
+    fmt.setAlphaBufferSize(8)
+    QSurfaceFormat.setDefaultFormat(fmt)
+
     app = QApplication(sys.argv)
     app.setQuitOnLastWindowClosed(True)
     reactor = ArcReactor()
