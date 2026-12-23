@@ -138,7 +138,7 @@ class RealtimeVoiceWorker(QObject):
         with self._approval_lock:
             self._pending_approvals[request_id] = entry
         self.status_changed.emit("AWAITING APPROVAL")
-        self.action_requested.emit(request_id, {"action": action, "details": details})
+        print(f"[JARVIS] Waiting for spoken approval: {action}")
         try:
             if not completed.wait(120):
                 return False
