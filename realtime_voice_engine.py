@@ -509,8 +509,11 @@ class RealtimeVoiceWorker(QObject):
                                 }]
                             )
 
+                user_turn_buffer = []
+                assistant_turn_buffer = []
+
                 async def receive_gemini():
-                    nonlocal first_gemini_audio
+                    nonlocal first_gemini_audio, user_turn_buffer, assistant_turn_buffer
                     while not self._stop_event.is_set():
                         async for response in session.receive():
                             tool_call = getattr(response, "tool_call", None)
@@ -530,7 +533,7 @@ class RealtimeVoiceWorker(QObject):
                                     self._resolve_voice_approval(transcript)
                                     print(f"[JARVIS] Heard: {transcript}")
                                     self.transcript_ready.emit(transcript)
-                                    await asyncio.to_thread(memory_store.log_turn, "user", transcript)
+                                    user_turn_buffer.append(transcript)
                                     self._last_activity = time.monotonic()
                                     self.status_changed.emit("THINKING")
                             if getattr(content, "interrupted", False):
@@ -555,7 +558,14 @@ class RealtimeVoiceWorker(QObject):
                             if outgoing and getattr(outgoing, "text", None):
                                 print(f"[JARVIS] Gemini reply: {outgoing.text.strip()}")
                                 self.transcript_ready.emit(outgoing.text.strip())
-                                await asyncio.to_thread(memory_store.log_turn, "assistant", outgoing.text.strip())
+                                assistant_turn_buffer.append(outgoing.text.strip())
+                            if getattr(content, "turn_complete", False):
+                                if user_turn_buffer:
+                                    await asyncio.to_thread(memory_store.log_turn, "user", " ".join(user_turn_buffer))
+                                    user_turn_buffer.clear()
+                                if assistant_turn_buffer:
+                                    await asyncio.to_thread(memory_store.log_turn, "assistant", " ".join(assistant_turn_buffer))
+                                    assistant_turn_buffer.clear()
 
                 async def play_speaker():
                     # Use steady 100 ms PCM writes instead of many tiny writes.
