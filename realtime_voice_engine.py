@@ -333,6 +333,15 @@ class RealtimeVoiceWorker(QObject):
                         raise task.exception()
         finally:
             self._session = None
+            playback_queue_ref = locals().get("playback_queue")
+            speaker_thread_ref = locals().get("speaker_thread")
+            if playback_queue_ref is not None:
+                try:
+                    playback_queue_ref.put_nowait(None)
+                except Exception:
+                    pass
+            if speaker_thread_ref is not None and speaker_thread_ref.is_alive():
+                speaker_thread_ref.join(timeout=1.0)
             for stream in (input_stream, output_stream):
                 if stream is not None:
                     try:
