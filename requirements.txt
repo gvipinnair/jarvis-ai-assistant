@@ -10,3 +10,6 @@ pyautogui>=0.9.54,<1
 Pillow>=10,<13
 mss>=10,<11
 pyperclip>=1.9,<2
+google-api-python-client>=2.150,<3
+google-auth-httplib2>=0.2,<1
+google-auth-oauthlib>=1.2,<2
