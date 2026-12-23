@@ -35,6 +35,7 @@ class ScreenController:
     def _desktop_modules():
         try:
             import pyautogui
+            import pyperclip
             import mss
             from PIL import Image
         except ImportError as exc:
@@ -43,12 +44,12 @@ class ScreenController:
             ) from exc
         pyautogui.FAILSAFE = True
         pyautogui.PAUSE = 0.12
-        return pyautogui, mss, Image
+        return pyautogui, mss, Image, pyperclip
 
     def capture_screen(self) -> bytes:
         """Capture the primary display after explicit approval; return PNG bytes."""
-        self._authorize("capture_screen", {"scope": "primary_display"})
-        _, mss, Image = self._desktop_modules()
+        self._authorize("capture_screen", {"scope": "primary_display", "share_with_gemini": True})
+        _, mss, Image, _ = self._desktop_modules()
         import io
 
         with mss.mss() as capture:
@@ -66,7 +67,7 @@ class ScreenController:
             raise ValueError("Click coordinates must be non-negative.")
         details = {"x": int(x), "y": int(y), "button": button}
         self._authorize("click", details)
-        pyautogui, _, _ = self._desktop_modules()
+        pyautogui, _, _, _ = self._desktop_modules()
         width, height = pyautogui.size()
         if not (int(x) < width and int(y) < height):
             raise ValueError("Click coordinates are outside the current screen.")
@@ -79,8 +80,21 @@ class ScreenController:
         if len(text) > 4000:
             raise ValueError("Text is too long for a single approved typing action.")
         self._authorize("type_text", {"text": text, "length": len(text)})
-        pyautogui, _, _ = self._desktop_modules()
-        pyautogui.write(text, interval=0.015)
+        pyautogui, _, _, pyperclip = self._desktop_modules()
+        previous_clipboard = None
+        try:
+            previous_clipboard = pyperclip.paste()
+        except Exception:
+            pass
+        try:
+            pyperclip.copy(text)
+            pyautogui.hotkey("ctrl", "v")
+        finally:
+            if previous_clipboard is not None:
+                try:
+                    pyperclip.copy(previous_clipboard)
+                except Exception:
+                    pass
 
     def press_key(self, key: str) -> None:
         """Press one named key after approval; Enter is treated as consequential."""
@@ -92,7 +106,7 @@ class ScreenController:
         if normalized not in allowed:
             raise ValueError("That key is not in the JARVIS single-key allowlist.")
         self._authorize("press_key", {"key": normalized, "may_submit_or_send": normalized == "enter"})
-        pyautogui, _, _ = self._desktop_modules()
+        pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.press(normalized)
 
     def hotkey(self, keys: Iterable[str]) -> None:
@@ -107,5 +121,5 @@ class ScreenController:
         if {"ctrl", "alt", "delete"}.issubset(set(normalized)):
             raise ValueError("Secure system key combinations are blocked.")
         self._authorize("hotkey", {"keys": list(normalized)})
-        pyautogui, _, _ = self._desktop_modules()
+        pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.hotkey(*normalized)
