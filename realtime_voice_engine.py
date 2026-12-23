@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import queue
 import threading
 import time
 from collections import deque
@@ -217,11 +218,40 @@ class RealtimeVoiceWorker(QObject):
                                 print(f"[JARVIS] Gemini reply: {outgoing.text.strip()}")
                                 self.transcript_ready.emit(outgoing.text.strip())
 
+                playback_queue = queue.Queue(maxsize=150)
+
+                def speaker_output_worker():
+                    while True:
+                        pcm = playback_queue.get()
+                        if pcm is None:
+                            break
+                        try:
+                            output_stream.write(pcm, exception_on_underflow=False)
+                        except Exception as exc:
+                            print(f"[JARVIS] Speaker output error: {type(exc).__name__}: {exc}")
+                            self.error.emit(f"Speaker output error: {exc}")
+
+                speaker_thread = threading.Thread(
+                    target=speaker_output_worker,
+                    name="JARVIS-Speaker",
+                    daemon=True,
+                )
+                speaker_thread.start()
+
+                async def queue_playback(pcm):
+                    # Keep the asyncio receive loop independent from PortAudio.
+                    # The dedicated speaker thread performs all blocking writes.
+                    while not self._stop_event.is_set():
+                        try:
+                            playback_queue.put_nowait(pcm)
+                            return
+                        except queue.Full:
+                            await asyncio.sleep(0.005)
+
                 async def play_speaker():
-                    # Gemini audio packets are network chunks, not playback frames.
-                    # Accumulate 80 ms PCM blocks to reduce Windows thread/
-                    # PortAudio scheduling jitter. A network pause must never
-                    # be mistaken for the end of a speech packet.
+                    # Network packets are accumulated into fixed 80 ms PCM frames.
+                    # A dedicated thread writes them continuously to PortAudio,
+                    # avoiding per-frame asyncio executor scheduling jitter.
                     frame_bytes = int(self.OUTPUT_RATE * 0.08) * 2
                     while not self._stop_event.is_set():
                         item = await speaker_queue.get()
@@ -231,17 +261,12 @@ class RealtimeVoiceWorker(QObject):
                             continue
 
                         if item is None:
-                            # End-of-turn: pad only the final few samples so
-                            # PortAudio receives a regular frame, then reset.
                             if speaker_buffer:
                                 tail = bytes(speaker_buffer)
                                 speaker_buffer.clear()
-                                tail = tail.ljust(frame_bytes, b"\x00")
+                                tail = tail.ljust(frame_bytes, b"\\x00")
                                 self.status_changed.emit("JARVIS SPEAKING")
-                                await asyncio.to_thread(
-                                    output_stream.write, tail,
-                                    exception_on_underflow=False,
-                                )
+                                await queue_playback(tail)
                             self.status_changed.emit("LISTENING")
                             continue
 
@@ -250,10 +275,7 @@ class RealtimeVoiceWorker(QObject):
                             pcm = bytes(speaker_buffer[:frame_bytes])
                             del speaker_buffer[:frame_bytes]
                             self.status_changed.emit("JARVIS SPEAKING")
-                            await asyncio.to_thread(
-                                output_stream.write, pcm,
-                                exception_on_underflow=False,
-                            )
+                            await queue_playback(pcm)
 
                 async def monitor_idle():
                     while not self._stop_event.is_set():
