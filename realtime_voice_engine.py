@@ -120,7 +120,7 @@ class RealtimeVoiceWorker(QObject):
                     self._stop_event.set()
                 break
 
-    def _handle_transcript(self, text):
+    def _handle_transcript(self, text, item_id=None):
         text = (text or "").strip()
         if not text:
             return
@@ -131,6 +131,9 @@ class RealtimeVoiceWorker(QObject):
         now = time.monotonic()
         if not self._active:
             if not self._contains_wake_word(text):
+                # Keep unrelated standby speech out of conversation history.
+                if item_id:
+                    self._send({"type": "conversation.item.delete", "item_id": item_id})
                 return
             self._active = True
             self._last_activity = now
@@ -187,7 +190,7 @@ class RealtimeVoiceWorker(QObject):
                                 "model": "whisper-1",
                             },
                             "noise_reduction": {
-                                "type": "near_field",
+                                "type": "far_field",
                             },
                             "turn_detection": {
                                 "type": "server_vad",
@@ -285,7 +288,7 @@ class RealtimeVoiceWorker(QObject):
                 event_type = event.get("type", "")
 
                 if event_type == "conversation.item.input_audio_transcription.completed":
-                    self._handle_transcript(event.get("transcript", ""))
+                    self._handle_transcript(event.get("transcript", ""), event.get("item_id"))
 
                 elif event_type == "response.output_audio.delta":
                     audio_bytes = base64.b64decode(event.get("delta", ""))
