@@ -166,8 +166,8 @@ class ScreenController:
         """Open a normal web URL; reject executable and non-web URI schemes."""
         value = str(url).strip()
         parsed = urlparse(value)
-        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
-            raise ValueError("Only complete HTTP or HTTPS URLs can be opened.")
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+            raise ValueError("Only complete HTTP or HTTPS URLs without embedded credentials can be opened.")
         if len(value) > 2048 or any(ord(ch) < 32 for ch in value):
             raise ValueError("URL is invalid or too long.")
         if not webbrowser.open(value, new=2):
