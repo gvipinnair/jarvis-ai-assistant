@@ -1,376 +1,290 @@
-"""JARVIS futuristic PySide6 desktop interface."""
+"""Floating JARVIS desktop companion with an animated arc reactor."""
 
 from __future__ import annotations
 
 import math
+import os
+import random
 import sys
+from pathlib import Path
 
-from PySide6.QtCore import Qt, QThread, QTimer
-from PySide6.QtGui import (
-    QColor,
-    QFont,
-    QPainter,
-    QPen,
-    QRadialGradient,
-)
-from PySide6.QtWidgets import (
-    QApplication,
-    QFrame,
-    QHBoxLayout,
-    QLabel,
-    QMainWindow,
-    QPushButton,
-    QSizePolicy,
-    QVBoxLayout,
-    QWidget,
-)
+from PySide6.QtCore import QPoint, QPointF, QSettings, Qt, QThread, QTimer
+from PySide6.QtGui import QColor, QPainter, QPen, QPixmap, QRadialGradient
+from PySide6.QtWidgets import QApplication, QMenu, QWidget
 
-from ai_engine import GeminiWorker
+from ai_engine import OpenAIWorker
 from voice_engine import VoiceWorker
 
+ROOT = Path(__file__).resolve().parent
+REACTOR_IMAGE = ROOT / "assets" / "arc_reactor.png"
 
-class Reactor(QWidget):
-    """Animated neon-purple reactor/orb. Its glow changes with assistant state."""
 
-    PALETTES = {
-        "standby": ("#8b5cf6", "#312e81"),
-        "listening": ("#22d3ee", "#164e63"),
-        "thinking": ("#c084fc", "#6b21a8"),
-        "speaking": ("#f0abfc", "#86198f"),
-        "sleep": ("#64748b", "#1e293b"),
-        "error": ("#fb7185", "#881337"),
-    }
+class ArcReactor(QWidget):
+    """Small transparent, draggable reactor. The approved artwork is never redrawn."""
+
+    SIZE = 220
 
     def __init__(self):
         super().__init__()
-        self.setMinimumSize(280, 280)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
-        self.phase = 0
-        self.state = "standby"
-        self.timer = QTimer(self)
-        self.timer.timeout.connect(self._tick)
-        self.timer.start(35)
-
-    def set_state(self, state):
-        state = (state or "").lower()
-        if "think" in state:
-            self.state = "thinking"
-        elif "speak" in state or "respond" in state:
-            self.state = "speaking"
-        elif "sleep" in state or "standby" in state or "stopped" in state:
-            self.state = "sleep" if "sleep" in state else "standby"
-        elif "error" in state or "fail" in state:
-            self.state = "error"
-        elif "online" in state or "listen" in state or "ready" in state:
-            self.state = "listening"
-        self.update()
-
-    def _tick(self):
-        self.phase = (self.phase + 2) % 360
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        side = min(self.width(), self.height()) - 30
-        cx = self.width() / 2
-        cy = self.height() / 2
-        radius = max(40, side / 2 - 10)
-        glow, dark = self.PALETTES[self.state]
-
-        gradient = QRadialGradient(cx, cy, radius)
-        gradient.setColorAt(0.0, QColor(glow))
-        gradient.setColorAt(0.38, QColor(dark))
-        gradient.setColorAt(1.0, QColor(5, 8, 24, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(gradient)
-        painter.drawEllipse(int(cx - radius), int(cy - radius), int(radius * 2), int(radius * 2))
-
-        for inset, width, alpha in ((2, 2.4, 220), (15, 1.4, 150), (31, 1.0, 90)):
-            color = QColor(glow)
-            color.setAlpha(alpha)
-            painter.setPen(QPen(color, width))
-            painter.setBrush(Qt.BrushStyle.NoBrush)
-            painter.drawEllipse(
-                int(cx - radius + inset),
-                int(cy - radius + inset),
-                int((radius - inset) * 2),
-                int((radius - inset) * 2),
-            )
-
-        arc_color = QColor("#f5d0fe")
-        painter.setPen(QPen(arc_color, 3, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
-        painter.drawArc(
-            int(cx - radius + 8),
-            int(cy - radius + 8),
-            int((radius - 8) * 2),
-            int((radius - 8) * 2),
-            self.phase * 16,
-            82 * 16,
+        self.setWindowTitle("JARVIS")
+        self.setWindowFlags(
+            Qt.WindowType.FramelessWindowHint
+            | Qt.WindowType.WindowStaysOnTopHint
+            | Qt.WindowType.Tool
         )
-        painter.setPen(QPen(QColor(glow), 1.4))
-        for i in range(48):
-            angle = math.radians(i * 7.5 + self.phase * 0.35)
-            inner = radius + 5
-            outer = inner + (8 if i % 4 == 0 else 3)
-            x1 = cx + math.cos(angle) * inner
-            y1 = cy + math.sin(angle) * inner
-            x2 = cx + math.cos(angle) * outer
-            y2 = cy + math.sin(angle) * outer
-            painter.drawLine(int(x1), int(y1), int(x2), int(y2))
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating, True)
+        self.setFixedSize(self.SIZE, self.SIZE)
 
-        painter.setPen(QColor("#ffffff"))
-        painter.setFont(QFont("Segoe UI", 22, QFont.Weight.DemiBold))
-        painter.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "J.A.R.V.I.S.")
+        self.pixmap = QPixmap(str(REACTOR_IMAGE)) if REACTOR_IMAGE.exists() else QPixmap()
+        self.state = "standby"
+        self.phase = 0.0
+        self.assembly = 0.0
+        self.assembling = True
+        self.drag_offset = None
+        self.listener = None
+        self.listener_thread = None
+        self.brain = None
+        self.brain_thread = None
+        self.closing = False
 
+        settings = QSettings("Vipin", "JARVIS")
+        self.first_launch = not settings.value("reactor_assembled", False, type=bool)
+        settings.setValue("reactor_assembled", True)
 
-class InfoTile(QFrame):
-    def __init__(self, eyebrow, value):
-        super().__init__()
-        self.setObjectName("infoTile")
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(16, 12, 16, 12)
-        top = QLabel(eyebrow.upper())
-        top.setObjectName("tileEyebrow")
-        self.value = QLabel(value)
-        self.value.setObjectName("tileValue")
-        layout.addWidget(top)
-        layout.addWidget(self.value)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self.tick)
+        self.timer.start(16)
+        self.assembly_timer = QTimer(self)
+        self.assembly_timer.timeout.connect(self.advance_assembly)
+        if self.first_launch:
+            self.assembly_timer.start(16)
+        else:
+            self.assembling = False
+            self.assembly = 1.0
 
+        self.setToolTip("JARVIS · Double-click to start/stop listening · Right-click for options")
 
-class JarvisWindow(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("JARVIS · Personal AI")
-        self.resize(900, 820)
-        self.setMinimumSize(650, 680)
+    def tick(self):
+        self.phase = (self.phase + (4.0 if self.state == "thinking" else 0.7)) % 360.0
+        self.update()
 
-        self.voice_thread = None
-        self.voice_worker = None
-        self.ai_thread = None
-        self.ai_worker = None
-        self._closing = False
+    def advance_assembly(self):
+        self.assembly = min(1.0, self.assembly + 0.018)
+        if self.assembly >= 1.0:
+            self.assembly_timer.stop()
+            self.assembling = False
+        self.update()
 
-        self.setStyleSheet("""
-            QMainWindow, QWidget {
-                background: #070817;
-                color: #eeeaff;
-                font-family: "Segoe UI";
-            }
-            QLabel { color: #eeeaff; }
-            QLabel#brand { color: #f5d0fe; font-size: 25px; font-weight: 700; letter-spacing: 5px; }
-            QLabel#subtitle { color: #8b8ba8; font-size: 10px; letter-spacing: 3px; }
-            QLabel#status { color: #d8b4fe; font-size: 12px; font-weight: 700; letter-spacing: 2px; }
-            QLabel#message { color: #e9e5ff; font-size: 15px; padding: 8px 24px; }
-            QLabel#hint { color: #8585a6; font-size: 11px; }
-            QFrame#infoTile {
-                background: #111329;
-                border: 1px solid #29264d;
-                border-radius: 14px;
-            }
-            QLabel#tileEyebrow { color: #8585a6; font-size: 9px; letter-spacing: 2px; }
-            QLabel#tileValue { color: #e9d5ff; font-size: 13px; font-weight: 600; }
-            QPushButton {
-                background: #21183d;
-                color: #f3e8ff;
-                border: 1px solid #8b5cf6;
-                border-radius: 12px;
-                padding: 13px 24px;
-                font-size: 12px;
-                font-weight: 700;
-                letter-spacing: 1px;
-            }
-            QPushButton:hover { background: #38245e; border-color: #c084fc; }
-            QPushButton:disabled { color: #5d5873; background: #151426; border-color: #34304b; }
-            QPushButton#stopButton { background: #24172d; border-color: #9d4edd; }
-        """)
+    def set_state(self, value):
+        value = str(value or "").lower()
+        if "think" in value or "process" in value:
+            self.state = "thinking"
+        elif "speak" in value:
+            self.state = "speaking"
+        elif "listen" in value or "online" in value or "ready" in value:
+            self.state = "listening"
+        elif "error" in value or "fail" in value:
+            self.state = "error"
+        elif "sleep" in value or "standby" in value or "stopp" in value:
+            self.state = "standby"
+        self.update()
 
-        central = QWidget()
-        root = QVBoxLayout(central)
-        root.setContentsMargins(34, 26, 34, 28)
-        root.setSpacing(14)
+    def paintEvent(self, _event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+        center = QPointF(self.width() / 2, self.height() / 2)
+        radius = 88.0
+        glow = {
+            "standby": QColor(35, 150, 255, 65),
+            "listening": QColor(30, 205, 255, 105),
+            "thinking": QColor(55, 150, 255, 125),
+            "speaking": QColor(120, 225, 255, 155),
+            "error": QColor(255, 65, 75, 125),
+        }.get(self.state, QColor(40, 160, 255, 70))
 
-        header = QHBoxLayout()
-        brand_col = QVBoxLayout()
-        brand = QLabel("J.A.R.V.I.S.")
-        brand.setObjectName("brand")
-        subtitle = QLabel("PERSONAL ARTIFICIAL INTELLIGENCE")
-        subtitle.setObjectName("subtitle")
-        brand_col.addWidget(brand)
-        brand_col.addWidget(subtitle)
-        header.addLayout(brand_col)
-        header.addStretch()
-        self.status = QLabel("SYSTEM STANDBY")
-        self.status.setObjectName("status")
-        header.addWidget(self.status, alignment=Qt.AlignmentFlag.AlignVCenter)
-        root.addLayout(header)
+        pulse = 0.82 + 0.18 * math.sin(math.radians(self.phase * 2.0))
+        glow.setAlpha(int(glow.alpha() * pulse))
+        grad = QRadialGradient(center, 108)
+        grad.setColorAt(0.0, glow)
+        grad.setColorAt(0.55, QColor(glow.red(), glow.green(), glow.blue(), 25))
+        grad.setColorAt(1.0, QColor(0, 0, 0, 0))
+        p.setPen(Qt.PenStyle.NoPen)
+        p.setBrush(grad)
+        p.drawEllipse(QPointF(center), 108, 108)
 
-        self.reactor = Reactor()
-        root.addWidget(self.reactor, 1)
-
-        self.message = QLabel('Hello, Boss. Say "Hey Jarvis" whenever you want to talk.')
-        self.message.setObjectName("message")
-        self.message.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.message.setWordWrap(True)
-        self.message.setMinimumHeight(54)
-        root.addWidget(self.message)
-
-        self.transcript = QLabel("VOICE INTERFACE · ENGLISH · தமிழ் · മലയാളം")
-        self.transcript.setObjectName("hint")
-        self.transcript.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(self.transcript)
-
-        tiles = QHBoxLayout()
-        tiles.setSpacing(12)
-        tiles.addWidget(InfoTile("Voice languages", "English · Tamil · Malayalam"))
-        tiles.addWidget(InfoTile("Wake phrase", '"Hey Jarvis" or "Jarvis"'))
-        tiles.addWidget(InfoTile("Auto sleep", "After 5 minutes"))
-        root.addLayout(tiles)
-
-        controls = QHBoxLayout()
-        controls.setSpacing(12)
-        self.start_button = QPushButton("▶   START LISTENING")
-        self.stop_button = QPushButton("■   STOP / SLEEP")
-        self.stop_button.setObjectName("stopButton")
-        self.start_button.clicked.connect(self.start_listening)
-        self.stop_button.clicked.connect(self.stop_listening)
-        self.stop_button.setEnabled(False)
-        controls.addWidget(self.start_button)
-        controls.addWidget(self.stop_button)
-        root.addLayout(controls)
-
-        footer = QLabel("JARVIS  ·  ALWAYS READY WHEN YOU NEED ME")
-        footer.setObjectName("hint")
-        footer.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        root.addWidget(footer)
-        self.setCentralWidget(central)
-
-    def _set_status(self, value):
-        value = str(value or "READY").upper()
-        self.status.setText(value[:42])
-        self.reactor.set_state(value)
-
-    def start_listening(self):
-        if self.voice_thread is not None:
+        if self.assembling:
+            self.draw_assembly(p, center)
             return
 
-        self.start_button.setEnabled(False)
-        self.stop_button.setEnabled(True)
-        self._set_status("STARTING")
-        self.message.setText("Starting the AI engine and loading speech recognition...")
+        if self.pixmap.isNull():
+            self.draw_missing_asset(p, center)
+            return
 
-        if self.ai_thread is None:
-            self.ai_thread = QThread(self)
-            self.ai_worker = GeminiWorker()
-            self.ai_worker.moveToThread(self.ai_thread)
-            self.ai_thread.started.connect(self.ai_worker.initialize)
-            self.ai_worker.status_changed.connect(self._on_ai_status)
-            self.ai_worker.response_ready.connect(self.on_ai_response)
-            self.ai_worker.error.connect(self.on_ai_error)
-            self.ai_thread.finished.connect(self.ai_worker.deleteLater)
-            self.ai_thread.start()
+        # Keep the original approved image intact; rotate it only during thinking.
+        p.save()
+        p.translate(center)
+        if self.state == "thinking":
+            p.rotate(self.phase * 0.8)
+        side = 184
+        p.setOpacity(0.96)
+        p.drawPixmap(-side // 2, -side // 2, side, side, self.pixmap)
+        p.restore()
 
-        self.voice_thread = QThread(self)
-        self.voice_worker = VoiceWorker(
-            device_index=int(__import__("os").getenv("JARVIS_MIC_DEVICE", "1")),
-            model_size=__import__("os").getenv("WHISPER_MODEL", "base"),
-            idle_sleep_seconds=int(__import__("os").getenv("JARVIS_IDLE_SLEEP_SECONDS", "300")),
-            wake_word=__import__("os").getenv("JARVIS_WAKE_WORD", "jarvis"),
+        if self.state == "speaking":
+            # Voice-output glow: animated concentric light pulses around the unchanged image.
+            for i in range(3):
+                alpha = int(105 * (0.45 + 0.55 * math.sin(math.radians(self.phase * 2 + i * 120)) ** 2))
+                c = QColor(65, 210, 255, alpha)
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(c, 2.0))
+                r = 94 + i * 5
+                p.drawEllipse(QPointF(center), r, r)
+        elif self.state == "listening":
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(QColor(70, 215, 255, int(100 + 70 * pulse)), 2))
+            p.drawEllipse(QPointF(center), 96, 96)
+
+    def draw_assembly(self, p, center):
+        # Fragments travel from screen-edge directions into the reactor's silhouette.
+        progress = self.assembly
+        ease = progress * progress * (3.0 - 2.0 * progress)
+        p.save()
+        for i in range(92):
+            angle = i * 2.399963229728653
+            target_r = 24 + (i % 8) * 8
+            start_r = 150 + (i % 5) * 25
+            r = start_r * (1.0 - ease) + target_r * ease
+            x = center.x() + math.cos(angle) * r
+            y = center.y() + math.sin(angle) * r
+            size = 1.2 + (i % 4) * 0.65
+            alpha = int(255 * (0.35 + 0.65 * math.sin(i * 1.7 + progress * 8) ** 2))
+            color = QColor(65, 195 + (i % 3) * 20, 255, alpha)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(color)
+            p.drawEllipse(QPointF(x, y), size, size)
+            if i % 3 == 0:
+                p.setPen(QPen(QColor(75, 190, 255, int(alpha * 0.45)), 1))
+                p.drawLine(QPointF(x, y), QPointF(center.x() + math.cos(angle) * (r + 9), center.y() + math.sin(angle) * (r + 9)))
+        p.restore()
+        if progress > 0.78 and not self.pixmap.isNull():
+            p.setOpacity((progress - 0.78) / 0.22)
+            side = 184
+            p.drawPixmap(int(center.x() - side / 2), int(center.y() - side / 2), side, side, self.pixmap)
+
+    def draw_missing_asset(self, p, center):
+        p.setPen(QPen(QColor(65, 190, 255, 220), 3))
+        p.setBrush(QColor(5, 20, 35, 180))
+        p.drawEllipse(center, 72, 72)
+        p.setPen(QColor(220, 245, 255))
+        p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "ADD\nassets/arc_reactor.png")
+
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.drag_offset = event.globalPosition().toPoint() - self.frameGeometry().topLeft()
+            event.accept()
+        elif event.button() == Qt.MouseButton.RightButton:
+            menu = QMenu(self)
+            toggle = menu.addAction("Stop listening" if self.listener_thread else "Start listening")
+            exit_action = menu.addAction("Exit JARVIS")
+            chosen = menu.exec(event.globalPosition().toPoint())
+            if chosen == toggle:
+                self.toggle_listener()
+            elif chosen == exit_action:
+                self.close()
+
+    def mouseMoveEvent(self, event):
+        if self.drag_offset is not None and event.buttons() & Qt.MouseButton.LeftButton:
+            self.move(event.globalPosition().toPoint() - self.drag_offset)
+
+    def mouseReleaseEvent(self, event):
+        self.drag_offset = None
+
+    def mouseDoubleClickEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.toggle_listener()
+
+    def toggle_listener(self):
+        if self.listener_thread is None:
+            self.start_listener()
+        elif self.listener is not None:
+            self.listener.stop()
+
+    def start_listener(self):
+        if self.listener_thread is not None or self.closing:
+            return
+        self.brain_thread = QThread(self)
+        self.brain = OpenAIWorker()
+        self.brain.moveToThread(self.brain_thread)
+        self.brain_thread.started.connect(self.brain.initialize)
+        self.brain.status_changed.connect(self.set_state)
+        self.brain.response_ready.connect(self.on_answer)
+        self.brain.error.connect(self.on_error)
+        self.brain_thread.finished.connect(self.brain.deleteLater)
+        self.brain_thread.start()
+
+        self.listener_thread = QThread(self)
+        self.listener = VoiceWorker(
+            device_index=int(os.getenv("JARVIS_MIC_DEVICE", "1")),
+            model_size=os.getenv("WHISPER_MODEL", "base"),
+            idle_sleep_seconds=int(os.getenv("JARVIS_IDLE_SLEEP_SECONDS", "300")),
+            wake_word=os.getenv("JARVIS_WAKE_WORD", "jarvis"),
         )
-        self.voice_worker.moveToThread(self.voice_thread)
-        self.voice_thread.started.connect(self.voice_worker.run)
-        self.voice_worker.status_changed.connect(self._on_voice_status)
-        self.voice_worker.transcript_ready.connect(self.show_transcript)
-        self.voice_worker.transcript_ready.connect(self.ai_worker.submit)
-        self.voice_worker.woke_up.connect(self.on_wake)
-        self.voice_worker.went_to_sleep.connect(self.on_sleep)
-        self.voice_worker.error.connect(self.show_error)
-        self.voice_worker.finished.connect(self.voice_thread.quit)
-        self.voice_worker.finished.connect(self.voice_worker.deleteLater)
-        self.voice_thread.finished.connect(self.on_listener_stopped)
-        self.voice_thread.start()
+        self.listener.moveToThread(self.listener_thread)
+        self.listener_thread.started.connect(self.listener.run)
+        self.listener.status_changed.connect(self.set_state)
+        self.listener.transcript_ready.connect(self.brain.submit)
+        self.listener.woke_up.connect(lambda: self.set_state("listening"))
+        self.listener.went_to_sleep.connect(lambda: self.set_state("standby"))
+        self.listener.error.connect(self.on_error)
+        self.listener.finished.connect(self.listener_thread.quit)
+        self.listener.finished.connect(self.listener.deleteLater)
+        self.listener_thread.finished.connect(self.listener_stopped)
+        self.listener_thread.start()
+        self.set_state("listening")
 
-    def show_transcript(self, text):
-        self.transcript.setText(f'YOU SAID  ·  {text}')
-        self._set_status("THINKING")
-        self.message.setText("One moment, Boss...")
+    def on_answer(self, answer):
+        self.set_state("speaking")
+        if self.listener is not None:
+            self.listener.queue_speech(answer)
 
-    def on_ai_response(self, answer):
-        self._set_status("JARVIS SPEAKING")
-        self.message.setText(answer)
-        if self.voice_worker is not None:
-            self.voice_worker.queue_speech(answer)
+    def on_error(self, message):
+        print(f"[JARVIS] {message}")
+        self.set_state("error")
+        if self.listener is not None:
+            self.listener.cancel_ai_request(message)
 
-    def on_ai_error(self, error):
-        self._set_status("AI ERROR")
-        self.message.setText(str(error))
-        if self.voice_worker is not None:
-            self.voice_worker.cancel_ai_request(error)
-
-    def _on_ai_status(self, status):
-        if self.voice_worker is None and "ONLINE" in str(status).upper():
-            self._set_status("AI READY")
-
-    def _on_voice_status(self, status):
-        self._set_status(status)
-
-    def on_wake(self):
-        self._set_status("LISTENING")
-        self.message.setText("Yes, Boss. I'm listening.")
-        
-    def on_sleep(self):
-        self._set_status("SLEEP MODE")
-        self.message.setText('I am resting. Say "Hey Jarvis" whenever you need me.')
-
-    def show_error(self, message):
-        self._set_status("VOICE ERROR")
-        self.message.setText(str(message))
-
-    def stop_listening(self):
-        if self.voice_worker is not None:
-            self._set_status("STOPPING")
-            self.message.setText("Stopping microphone listener...")
-            self.voice_worker.stop()
-        else:
-            self._set_status("SLEEP MODE")
-            self.message.setText('Voice listener is stopped. Press "START LISTENING" to restart.')
-
-    def on_listener_stopped(self):
-        self.voice_thread = None
-        self.voice_worker = None
-        self.start_button.setEnabled(not self._closing)
-        self.stop_button.setEnabled(False)
-        if not self._closing:
-            self._set_status("SLEEP MODE")
-            self.message.setText("Voice listener stopped.")
+    def listener_stopped(self):
+        self.listener_thread = None
+        self.listener = None
+        self.set_state("standby")
 
     def closeEvent(self, event):
-        self._closing = True
-        if self.voice_worker is not None:
-            self.voice_worker.stop()
-        if self.voice_thread is not None:
-            self.voice_thread.quit()
-            if not self.voice_thread.wait(12000):
-                self._closing = False
+        self.closing = True
+        if self.listener is not None:
+            self.listener.stop()
+        if self.listener_thread is not None:
+            self.listener_thread.quit()
+            if not self.listener_thread.wait(12000):
                 event.ignore()
-                self.message.setText("Voice engine is still stopping. Please close again in a moment.")
                 return
-
-        if self.ai_worker is not None:
-            self.ai_worker.stop()
-        if self.ai_thread is not None:
-            self.ai_thread.quit()
-            if not self.ai_thread.wait(35000):
-                self._closing = False
+        if self.brain is not None:
+            self.brain.stop()
+        if self.brain_thread is not None:
+            self.brain_thread.quit()
+            if not self.brain_thread.wait(35000):
                 event.ignore()
-                self.message.setText("AI request is still finishing. Please close again in a moment.")
                 return
         event.accept()
 
 
 if __name__ == "__main__":
     app = QApplication(sys.argv)
-    app.setStyle("Fusion")
-    window = JarvisWindow()
-    window.show()
+    app.setQuitOnLastWindowClosed(True)
+    reactor = ArcReactor()
+    screen = app.primaryScreen().availableGeometry()
+    reactor.move(screen.right() - reactor.width() - 36, screen.bottom() - reactor.height() - 48)
+    reactor.show()
+    QTimer.singleShot(700, reactor.start_listener)
     sys.exit(app.exec())
