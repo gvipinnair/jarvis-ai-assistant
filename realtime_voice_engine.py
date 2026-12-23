@@ -48,6 +48,8 @@ class RealtimeVoiceWorker(QObject):
                  wake_word="jarvis", model=None, voice=None):
         super().__init__()
         self.device_index = int(device_index)
+        # Pin playback to the tested TV/speaker device; Windows default output can differ.
+        self.output_device_index = int(os.getenv("JARVIS_SPEAKER_DEVICE", "3"))
         self.idle_sleep_seconds = int(idle_sleep_seconds)
         self.wake_word = (wake_word or "jarvis").lower().strip()
         self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live").strip()
@@ -123,10 +125,11 @@ class RealtimeVoiceWorker(QObject):
                 frames_per_buffer=self.CHUNK_FRAMES,
             )
             self._stage = "opening speaker output"
-            print("[JARVIS] Opening speaker output...")
+            print(f"[JARVIS] Opening speaker output device {self.output_device_index} at {self.OUTPUT_RATE} Hz, mono PCM16...")
             output_stream = await asyncio.to_thread(
                 audio.open, format=pyaudio.paInt16, channels=1,
                 rate=self.OUTPUT_RATE, output=True,
+                output_device_index=self.output_device_index,
                 frames_per_buffer=960,
             )
 
