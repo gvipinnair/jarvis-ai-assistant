@@ -36,7 +36,8 @@ def _prepare_local_ack(output_rate: int) -> bytes | None:
                 "$female=$s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Gender -eq 'Female' }; "
                 "$preferred=$female | Where-Object { $_.VoiceInfo.Name -match 'Zira|Hazel|Susan|Heera|Kalpana|Priya|Veena' } | Select-Object -First 1; "
                 "if(-not $preferred){$preferred=$female | Select-Object -First 1}; "
-                "if($preferred){$s.SelectVoice($preferred.VoiceInfo.Name)}; "
+                "if(-not $preferred){throw 'No female Windows speech voice is installed'}; "
+                "$s.SelectVoice($preferred.VoiceInfo.Name); "
                 f"$s.SetOutputToWaveFile('{escaped_path}'); "
                 "$s.Speak('Yes Boss, I am listening'); $s.Dispose()"
             )
