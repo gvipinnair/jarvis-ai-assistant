@@ -235,7 +235,7 @@ class RealtimeVoiceWorker(QObject):
                             if speaker_buffer:
                                 tail = bytes(speaker_buffer)
                                 speaker_buffer.clear()
-                                tail = tail.ljust(frame_bytes, b"\\x00")
+                                tail = tail.ljust(frame_bytes, b"\x00")
                                 self.status_changed.emit("JARVIS SPEAKING")
                                 await asyncio.to_thread(output_stream.write, tail)
                             self.status_changed.emit("LISTENING")
