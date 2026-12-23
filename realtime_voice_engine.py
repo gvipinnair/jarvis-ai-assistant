@@ -45,7 +45,7 @@ class _StopRequested(Exception):\n    """Internal signal used to shut down the a
         self.device_index = int(device_index)
         self.idle_sleep_seconds = int(idle_sleep_seconds)
         self.wake_word = (wake_word or "jarvis").lower().strip()
-        self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live").strip()
+        self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-4-live").strip()
         self.voice = voice or os.getenv("JARVIS_LIVE_VOICE", "Aoede").strip()
         self._stop_event = threading.Event()
         self._active = threading.Event()
