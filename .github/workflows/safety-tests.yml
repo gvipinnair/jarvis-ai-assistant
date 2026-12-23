@@ -6,7 +6,7 @@ on:
       - feature/gemini-live-screen-control-integration
   pull_request:
     branches:
-      - feature/gemini-live-screen-control-integration
+      - feature/gemini-live
 
 jobs:
   safety:
