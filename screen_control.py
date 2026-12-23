@@ -27,6 +27,43 @@ class ScreenController:
 
     def __init__(self, approval_callback: ApprovalCallback | None = None):
         self._approval_callback = approval_callback
+        self._last_capture_size: tuple[int, int] | None = None
+
+    @staticmethod
+    def _enable_windows_dpi_awareness() -> None:
+        """Make Windows APIs, screenshots, and mouse coordinates use physical pixels."""
+        if os.name != "nt":
+            return
+        try:
+            import ctypes
+            # PER_MONITOR_AWARE_V2; must be set before initializing GUI libraries.
+            ctypes.windll.user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4))
+        except Exception:
+            try:
+                import ctypes
+                ctypes.windll.shcore.SetProcessDpiAwareness(2)
+            except Exception:
+                try:
+                    import ctypes
+                    ctypes.windll.user32.SetProcessDPIAware()
+                except Exception:
+                    pass
+
+    def _map_capture_coordinates(self, x: int, y: int, width: int, height: int) -> tuple[int, int]:
+        """Map coordinates from the latest screenshot into the current desktop space."""
+        source = self._last_capture_size
+        if source is None:
+            raise ScreenControlError("Capture the screen immediately before clicking or scrolling.")
+        source_width, source_height = source
+        if not (0 <= int(x) < source_width and 0 <= int(y) < source_height):
+            raise ValueError(
+                f"Coordinates ({x}, {y}) are outside the latest screenshot "
+                f"({source_width}x{source_height})."
+            )
+        # Pixel-center scaling avoids landing one pixel beyond the right/bottom edge.
+        mapped_x = min(width - 1, max(0, round((int(x) + 0.5) * width / source_width - 0.5)))
+        mapped_y = min(height - 1, max(0, round((int(y) + 0.5) * height / source_height - 0.5)))
+        return mapped_x, mapped_y
 
     def _confirm_consequential(self, action: str, details: dict) -> None:
         callback = self._approval_callback
@@ -39,6 +76,7 @@ class ScreenController:
 
     @staticmethod
     def _desktop_modules():
+        ScreenController._enable_windows_dpi_awareness()
         try:
             import pyautogui
             import pyperclip
@@ -53,11 +91,17 @@ class ScreenController:
         return pyautogui, mss, Image, pyperclip
 
     def capture_screen(self) -> bytes:
-        """Capture the screen using the same coordinate space as PyAutoGUI clicks."""
+        """Capture the display and remember its exact pixel dimensions for later clicks."""
         pyautogui, _, _, _ = self._desktop_modules()
         import io
 
         screenshot = pyautogui.screenshot()
+        self._last_capture_size = (int(screenshot.width), int(screenshot.height))
+        current = pyautogui.size()
+        print(
+            f"[JARVIS] Display detected: screenshot={screenshot.width}x{screenshot.height}, "
+            f"desktop={current.width}x{current.height}"
+        )
         output = io.BytesIO()
         screenshot.save(output, format="PNG")
         return output.getvalue()
@@ -74,10 +118,15 @@ class ScreenController:
                 {"x": int(x), "y": int(y), "button": button},
             )
         pyautogui, _, _, _ = self._desktop_modules()
-        width, height = pyautogui.size()
-        if not (int(x) < width and int(y) < height):
-            raise ValueError("Click coordinates are outside the current screen.")
-        pyautogui.click(x=int(x), y=int(y), button=button)
+        current = pyautogui.size()
+        mapped_x, mapped_y = self._map_capture_coordinates(
+            int(x), int(y), int(current.width), int(current.height)
+        )
+        print(
+            f"[JARVIS] Click coordinate mapped: screenshot=({x},{y}) -> "
+            f"desktop=({mapped_x},{mapped_y}); current={current.width}x{current.height}"
+        )
+        pyautogui.click(x=mapped_x, y=mapped_y, button=button)
 
     def type_text(self, text: str) -> None:
         """Type literal text into the focused field without a per-action prompt."""
@@ -219,7 +268,8 @@ class ScreenController:
             return
         if x is None or y is None:
             raise ValueError("Both x and y coordinates are required together.")
-        width, height = pyautogui.size()
-        if not (0 <= int(x) < width and 0 <= int(y) < height):
-            raise ValueError("Scroll coordinates are outside the current screen.")
-        pyautogui.scroll(clicks, x=int(x), y=int(y))
+        current = pyautogui.size()
+        mapped_x, mapped_y = self._map_capture_coordinates(
+            int(x), int(y), int(current.width), int(current.height)
+        )
+        pyautogui.scroll(clicks, x=mapped_x, y=mapped_y)
