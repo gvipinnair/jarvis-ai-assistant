@@ -24,7 +24,8 @@ See docs/CORE_ARCHITECTURE.md for the complete design.
 - Planner/policy layer: read-only, routine, confirmation-required, and blocked action levels.
 - Action layer: Windows desktop, browser, Git, and self-repair adapters.
 - Task layer: local reminders and proactive delivery.
-- Planned integrations: Gmail read-only access first; WhatsApp reading/navigation next. Sending emails or messages will require confirmation of the exact recipient and content.
+- Gmail read-only OAuth: list important inbox messages and read a selected message when requested. JARVIS cannot send, delete, archive, or modify email.
+- WhatsApp reading/navigation remains a planned integration. Sending emails or messages will require confirmation of the exact recipient and content.
 
 ## Windows setup
 
@@ -62,6 +63,13 @@ Use Python 3.12 and PowerShell.
 - Standby audio is not sent to Gemini; the local wake-word detector runs on-device.
 - Screen capture is not automatic. JARVIS asks before sharing a screenshot with Gemini.
 - To clear local memory, close JARVIS and remove the local memory.sqlite3 file.
+
+## Optional Gmail setup
+
+1. In Google Cloud Console, enable the Gmail API and create an OAuth client ID for a Desktop app.
+2. Download the client JSON and save it as credentials.json in the project root (or set JARVIS_GMAIL_CREDENTIALS to its path).
+3. Keep that file private; Git ignores it. On the first request to check Gmail, JARVIS opens Google's consent page for the Gmail read-only scope.
+4. The refresh token is stored locally under %LOCALAPPDATA%/JARVIS/auth. JARVIS only lists important inbox messages and reads a selected message when asked; it cannot send or modify mail.
 
 ## Development and tests
 
