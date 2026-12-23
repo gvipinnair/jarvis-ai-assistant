@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -23,7 +24,7 @@ def _prepare_local_ack(output_rate: int) -> bytes | None:
     if os.name != "nt":
         return None
     cache_dir = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "JARVIS" / "cache"
-    cache_file = cache_dir / "wake_ack.wav"
+    cache_file = cache_dir / "wake_ack_female.wav"
     try:
         if not cache_file.exists() or cache_file.stat().st_size < 44:
             cache_dir.mkdir(parents=True, exist_ok=True)
@@ -32,6 +33,10 @@ def _prepare_local_ack(output_rate: int) -> bytes | None:
                 "$ErrorActionPreference='Stop'; "
                 "Add-Type -AssemblyName System.Speech; "
                 "$s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+                "$female=$s.GetInstalledVoices() | Where-Object { $_.VoiceInfo.Gender -eq 'Female' }; "
+                "$preferred=$female | Where-Object { $_.VoiceInfo.Name -match 'Zira|Hazel|Susan|Heera|Kalpana|Priya|Veena' } | Select-Object -First 1; "
+                "if(-not $preferred){$preferred=$female | Select-Object -First 1}; "
+                "if($preferred){$s.SelectVoice($preferred.VoiceInfo.Name)}; "
                 f"$s.SetOutputToWaveFile('{escaped_path}'); "
                 "$s.Speak('Yes Boss, I am listening'); $s.Dispose()"
             )
@@ -93,6 +98,7 @@ class RealtimeVoiceWorker(QObject):
     transcript_ready = Signal(str)
     error = Signal(str)
     action_requested = Signal(str, object)
+    voice_approval_resolved = Signal(str, bool)
     finished = Signal()
 
     INPUT_RATE = 16000
@@ -109,7 +115,9 @@ class RealtimeVoiceWorker(QObject):
         self.idle_sleep_seconds = int(idle_sleep_seconds)
         self.wake_word = (wake_word or "jarvis").lower().strip()
         self.model = model or os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live").strip()
-        self.voice = voice or os.getenv("JARVIS_LIVE_VOICE", "Aoede").strip()
+        configured_voice = (voice or os.getenv("JARVIS_LIVE_VOICE", "Aoede")).strip()
+        male_presets = {"Puck", "Charon", "Fenrir", "Orus"}
+        self.voice = "Aoede" if configured_voice in male_presets else (configured_voice or "Aoede")
         self._stop_event = threading.Event()
         self._active = threading.Event()
         self._last_activity = 0.0
@@ -141,6 +149,27 @@ class RealtimeVoiceWorker(QObject):
                 return
             entry["approved"] = bool(approved)
             entry["event"].set()
+
+    def _resolve_voice_approval(self, transcript):
+        phrase = re.sub(r"[^a-z ]", " ", str(transcript).lower())
+        phrase = " ".join(phrase.split())
+        approvals = {"yes", "yes jarvis", "yeah", "yeah jarvis", "yep", "approve",
+                     "approve it", "approved", "go ahead", "do it", "proceed", "confirm"}
+        denials = {"no", "no jarvis", "nope", "deny", "deny it", "cancel",
+                   "cancel it", "stop", "do not"}
+        decision = True if phrase in approvals else (False if phrase in denials else None)
+        if decision is None:
+            return False
+        with self._approval_lock:
+            pending = list(self._pending_approvals.items())
+            if len(pending) != 1:
+                return False
+            request_id, entry = pending[0]
+            entry["approved"] = decision
+            entry["event"].set()
+        self.voice_approval_resolved.emit(request_id, decision)
+        print(f"[JARVIS] Oral approval {'accepted' if decision else 'denied'}.")
+        return True
 
     def stop(self):
         self._stop_event.set()
@@ -310,6 +339,7 @@ class RealtimeVoiceWorker(QObject):
                 ack_queue = asyncio.Queue(maxsize=1)
                 ack_muted = threading.Event()
                 speaker_buffer = bytearray()
+                speaker_active = threading.Event()
                 pre_roll = deque(maxlen=12)  # retain up to 960 ms around wake phrase
                 wake_detected_at = None
                 first_gemini_audio = False
@@ -325,7 +355,7 @@ class RealtimeVoiceWorker(QObject):
                             exception_on_overflow=False,
                         )
                         # Drop speaker loopback while the local acknowledgement plays.
-                        if ack_muted.is_set():
+                        if ack_muted.is_set() or speaker_active.is_set():
                             continue
                         if not self._active.is_set():
                             pre_roll.append(pcm)
@@ -367,6 +397,36 @@ class RealtimeVoiceWorker(QObject):
                             async with send_lock:
                                 await session.send_realtime_input(audio=packet)
 
+                tool_tasks = set()
+
+                async def handle_function_call(function_call):
+                    try:
+                        result = await execute_tool(
+                            function_call.name,
+                            function_call.args,
+                            session,
+                        )
+                        response_payload = {
+                            "status": "ok",
+                            "retryable": False,
+                            "message": str(result) or "Operation completed successfully.",
+                        }
+                    except Exception as tool_error:
+                        response_payload = {
+                            "status": "error",
+                            "retryable": False,
+                            "message": f"Action not completed: {type(tool_error).__name__}: {tool_error}",
+                        }
+                        print(f"[JARVIS] Tool {function_call.name} failed: {response_payload['message']}")
+                    async with send_lock:
+                        await session.send_tool_response(
+                            function_responses=[{
+                                "name": function_call.name,
+                                "response": response_payload,
+                                "id": function_call.id,
+                            }]
+                        )
+
                 async def receive_gemini():
                     nonlocal first_gemini_audio
                     while not self._stop_event.is_set():
@@ -374,32 +434,10 @@ class RealtimeVoiceWorker(QObject):
                             tool_call = getattr(response, "tool_call", None)
                             if tool_call is not None:
                                 for function_call in tool_call.function_calls:
-                                    try:
-                                        result = await execute_tool(
-                                            function_call.name,
-                                            function_call.args,
-                                            session,
-                                        )
-                                        response_payload = {
-                                            "status": "ok",
-                                            "retryable": False,
-                                            "message": str(result) or "Operation completed successfully.",
-                                        }
-                                    except Exception as tool_error:
-                                        response_payload = {
-                                            "status": "error",
-                                            "retryable": False,
-                                            "message": f"Action not completed: {type(tool_error).__name__}: {tool_error}",
-                                        }
-                                        print(f"[JARVIS] Tool {function_call.name} failed: {response_payload['message']}")
-                                    await session.send_tool_response(
-                                        function_responses=[{
-                                            "name": function_call.name,
-                                            "response": response_payload,
-                                            "id": function_call.id,
-                                        }]
-                                    )
-                                self.status_changed.emit("LISTENING" if self._active.is_set() else 'STANDBY · SAY "HEY JARVIS"')
+                                    task = asyncio.create_task(handle_function_call(function_call))
+                                    tool_tasks.add(task)
+                                    task.add_done_callback(tool_tasks.discard)
+                                self.status_changed.emit("AWAITING APPROVAL")
                             content = response.server_content
                             if content is None:
                                 continue
@@ -407,6 +445,7 @@ class RealtimeVoiceWorker(QObject):
                             if incoming and getattr(incoming, "text", None):
                                 transcript = incoming.text.strip()
                                 if transcript:
+                                    self._resolve_voice_approval(transcript)
                                     print(f"[JARVIS] Heard: {transcript}")
                                     self.transcript_ready.emit(transcript)
                                     self._last_activity = time.monotonic()
@@ -427,7 +466,7 @@ class RealtimeVoiceWorker(QObject):
                                             elapsed = time.monotonic() - wake_detected_at
                                             print(f"[JARVIS] First Gemini audio arrived {elapsed:.2f}s after wake detection.")
                                             first_gemini_audio = True
-                                        print(f"[JARVIS] Gemini audio received: {len(data.data)} bytes ({getattr(data, 'mime_type', 'unknown format')}).")
+                                        speaker_active.set()
                                         await speaker_queue.put(bytes(data.data))
                             outgoing = getattr(content, "output_transcription", None)
                             if outgoing and getattr(outgoing, "text", None):
@@ -435,9 +474,9 @@ class RealtimeVoiceWorker(QObject):
                                 self.transcript_ready.emit(outgoing.text.strip())
 
                 async def play_speaker():
-                    # Gemini may deliver uneven audio packet sizes. Buffer into
-                    # consistent 40 ms PCM frames to prevent speaker underruns.
-                    frame_bytes = int(self.OUTPUT_RATE * 0.04) * 2
+                    # Use steady 100 ms PCM writes instead of many tiny writes.
+                    frame_bytes = int(self.OUTPUT_RATE * 0.10) * 2
+                    last_audio_at = 0.0
                     while not self._stop_event.is_set():
                         try:
                             local_ack = ack_queue.get_nowait()
@@ -446,40 +485,41 @@ class RealtimeVoiceWorker(QObject):
                         if local_ack is not None:
                             speaker_buffer.clear()
                             self.status_changed.emit("JARVIS SPEAKING")
-                            print("[JARVIS] Playing cached offline acknowledgement.")
-                            ack_started = time.monotonic()
                             await asyncio.to_thread(output_stream.write, local_ack)
-                            await asyncio.sleep(0.25)
+                            await asyncio.sleep(0.30)
                             ack_muted.clear()
-                            print(f"[JARVIS] Local acknowledgement completed in {time.monotonic() - ack_started:.2f}s.")
                             continue
 
                         timed_out = False
                         try:
                             chunk = await asyncio.wait_for(speaker_queue.get(), timeout=0.04)
                             speaker_buffer.extend(chunk)
+                            last_audio_at = time.monotonic()
                         except asyncio.TimeoutError:
                             timed_out = True
 
                         if not self._active.is_set():
                             speaker_buffer.clear()
+                            speaker_active.clear()
                             continue
 
                         while len(speaker_buffer) >= frame_bytes:
                             pcm = bytes(speaker_buffer[:frame_bytes])
                             del speaker_buffer[:frame_bytes]
                             self.status_changed.emit("JARVIS SPEAKING")
-                            print(f"[JARVIS] Playing audio frame: {len(pcm)} bytes.")
                             await asyncio.to_thread(output_stream.write, pcm)
 
-                        # Flush a final short packet after a brief quiet gap.
-                        if timed_out and speaker_buffer:
+                        # Pad the final partial block to preserve fixed PCM frame sizing.
+                        if timed_out and speaker_buffer and time.monotonic() - last_audio_at >= 0.12:
                             pcm = bytes(speaker_buffer)
                             speaker_buffer.clear()
+                            pcm += b"\\x00" * (frame_bytes - len(pcm))
                             self.status_changed.emit("JARVIS SPEAKING")
                             await asyncio.to_thread(output_stream.write, pcm)
 
-                        if self._active.is_set() and speaker_queue.empty() and not speaker_buffer:
+                        if (speaker_queue.empty() and not speaker_buffer and speaker_active.is_set()
+                                and time.monotonic() - last_audio_at >= 0.25):
+                            speaker_active.clear()
                             self.status_changed.emit("LISTENING")
 
                 async def monitor_idle():
