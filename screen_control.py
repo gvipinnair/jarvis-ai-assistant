@@ -283,14 +283,19 @@ class ScreenController:
         except Exception:
             pass
         try:
+            # WhatsApp search is a custom UI field; clipboard read-back can select
+            # the wrong control. Enter the query once, then verify the result list
+            # from the fresh screenshot before opening a chat.
             pyautogui.hotkey("ctrl", "f")
-            time.sleep(0.5)
-            self._paste_verified(pyautogui, pyperclip, name)
-            time.sleep(0.8)
+            time.sleep(0.45)
+            pyperclip.copy(name)
+            pyautogui.hotkey("ctrl", "a")
+            pyautogui.hotkey("ctrl", "v")
+            time.sleep(0.9)
         finally:
             if previous is not None:
                 pyperclip.copy(previous)
-        return f"Searched WhatsApp for {name!r}. Click the matching chat in the screenshot."
+        return f"Entered {name!r} in WhatsApp search. Inspect the screenshot and click only the exact matching chat."
 
     def window_control(self, action: str, app: str | None = None) -> str:
         """Minimize, maximize, restore or close a window without aiming at its buttons."""
