@@ -125,7 +125,7 @@ class ScreenController:
                 "Screen control dependencies are missing. Install requirements.txt."
             ) from exc
         pyautogui.FAILSAFE = True
-        pyautogui.PAUSE = 0.12
+        pyautogui.PAUSE = 0.04
         return pyautogui, mss, Image, pyperclip
 
     def capture_screen(self) -> bytes:
@@ -616,6 +616,17 @@ class ScreenController:
             raise ScreenControlError(f"Windows could not launch {name}: {exc}") from exc
         return f"Opened {name}."
 
+    def search_web(self, query: str) -> str:
+        """Search the web for a spoken query without guessing a website domain."""
+        value = " ".join(str(query).split())
+        if not value or len(value) > 500 or any(ord(ch) < 32 for ch in value):
+            raise ValueError("Search query must contain 1 to 500 printable characters.")
+        target = "https://www.google.com/search?q=" + quote_plus(value)
+        if not browser.open_tab(target):
+            raise ScreenControlError("The browser could not open the search results.")
+        self.show_browser()
+        return f"Searching the web for {value!r}."
+
     def open_url(self, url: str) -> str:
         """Open a normal web URL; reject executable and non-web URI schemes."""
         value = str(url).strip()
@@ -629,12 +640,23 @@ class ScreenController:
         self.show_browser()
         return f"Opened {parsed.hostname}."
 
-    def scroll(self, direction: str, amount: int = 3, x: int | None = None, y: int | None = None) -> None:
-        """Scroll a small, bounded amount. Scrolling is reversible routine navigation."""
+    def scroll(self, direction: str, amount: int = 5, x: int | None = None,
+               y: int | None = None, speed: str = "normal") -> None:
+        """Scroll once using a bounded slow, normal or fast wheel movement."""
         normalized = str(direction).strip().lower()
         if normalized not in {"up", "down"}:
             raise ValueError("Scroll direction must be up or down.")
-        clicks = max(1, min(int(amount), 10)) * (1 if normalized == "up" else -1)
+        pace = str(speed or "normal").strip().lower()
+        if pace not in {"slow", "normal", "fast"}:
+            raise ValueError("Scroll speed must be slow, normal or fast.")
+        requested = max(1, min(int(amount), 30))
+        if pace == "slow":
+            requested = min(requested, 3)
+        elif pace == "normal":
+            requested = min(requested, 8)
+        else:
+            requested = max(16, requested)
+        clicks = requested * (1 if normalized == "up" else -1)
         pyautogui, _, _, _ = self._desktop_modules()
         if x is None and y is None:
             pyautogui.scroll(clicks)
