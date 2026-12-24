@@ -21,6 +21,13 @@ PROTECTED_PARTS = {
     "credentials", "credential", "keys", "certs", ".jarvis_backups",
 }
 BACKUP_DIR = ".jarvis_backups"
+# JARVIS may read these but never rewrite its own safety controls.
+LOCKED_FILES = {
+    "jarvis_core/approval.py", "jarvis_core/guard.py", "jarvis_core/policy.py",
+    "self_improvement.py", "git_access.py",
+}
+READABLE_SUFFIXES = {".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".ini", ".cfg"}
+MAX_READ_CHARS = 30_000
 
 
 class SelfRepair:
@@ -28,6 +35,7 @@ class SelfRepair:
         configured = repository or os.getenv("JARVIS_REPO_PATH") or Path(__file__).resolve().parent
         self.repository = Path(configured).expanduser().resolve()
         self._approval_callback = approval_callback
+        self._may_share_code = False  # asked once per session
         if not (self.repository / ".git").exists():
             raise ValueError(f"Not a Git working tree: {self.repository}")
 
@@ -86,29 +94,105 @@ class SelfRepair:
                 raise PermissionError("File renames are not supported by the repair module.")
         return unique
 
-    def read_file(self, relative: str) -> str:
-        """Read a bounded, non-secret project source file after approval."""
+    def list_files(self) -> list[str]:
+        tracked = self._git(["ls-files", "-z"]).stdout.split("\0")
+        new = self._git(["ls-files", "-z", "--others", "--exclude-standard"]).stdout.split("\0")
+        return [
+            name for name in tracked + [n for n in new if n.endswith((".py", ".md"))]
+            if name and Path(name).suffix.lower() in READABLE_SUFFIXES
+        ]
+
+    def _share_code(self) -> None:
+        if not self._may_share_code:
+            self._authorize("share_project_code_with_gemini", {"scope": "tracked source files, this session"})
+            self._may_share_code = True
+
+    def _tracked_source(self, relative: str) -> Path:
         target = self._safe_path(relative)
-        allowed_suffixes = {".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".ini", ".cfg"}
-        if target.suffix.lower() not in allowed_suffixes:
-            raise PermissionError("Only approved source and documentation file types can be read.")
-        if not target.is_file() or target.stat().st_size > 30_000:
-            raise ValueError("File is missing or exceeds the 30 KB inspection limit.")
-        tracked = self._git(["ls-files", "--error-unmatch", "--", relative])
-        if tracked.returncode:
-            raise PermissionError("Only tracked repository files can be inspected.")
+        if relative.replace("\\", "/") not in self.list_files() or not target.is_file():
+            raise PermissionError("Only tracked source and documentation files can be used.")
+        return target
+
+    def read_file(self, relative: str, start_line: int = 1) -> str:
+        """Return numbered lines from ``start_line``, up to the size limit."""
+        target = self._tracked_source(relative)
+        self._share_code()
+        lines = target.read_text(encoding="utf-8").splitlines()
+        start = max(1, int(start_line))
+        output, size = [], 0
+        for number in range(start, len(lines) + 1):
+            line = f"{number}: {lines[number - 1]}"
+            size += len(line) + 1
+            if size > MAX_READ_CHARS:
+                output.append(f"... continue with start_line={number} of {len(lines)}")
+                break
+            output.append(line)
+        return "\n".join(output)
+
+    def search_code(self, query: str) -> str:
+        query = str(query).strip().lower()
+        if len(query) < 2:
+            raise ValueError("Search text is too short.")
+        self._share_code()
+        matches = []
+        for name in self.list_files():
+            text = self._tracked_source(name).read_text(encoding="utf-8")
+            for number, line in enumerate(text.splitlines(), 1):
+                if query in line.lower():
+                    matches.append(f"{name}:{number}: {line.strip()[:200]}")
+        return "\n".join(matches[:60]) or "No matches."
+
+    def _check_writable(self, relative: str) -> None:
+        normalized = PurePosixPath(relative.replace("\\", "/")).as_posix().lower()
+        if normalized in LOCKED_FILES or normalized.startswith("tests/"):
+            raise PermissionError(f"JARVIS is not allowed to change its safety file: {relative}")
+
+    def edit_file(self, relative: str, old_text: str, new_text: str) -> str:
+        """Replace one exact piece of text, with backup and automatic syntax rollback."""
+        self._check_writable(relative)
+        target = self._tracked_source(relative)
         content = target.read_text(encoding="utf-8")
-        self._authorize("share_project_file_with_gemini", {
-            "path": relative,
-            "content": content,
-            "bytes": len(content.encode("utf-8")),
-        })
-        return content
+        if not old_text or content.count(old_text) != 1:
+            raise ValueError("old_text must match exactly one place. Read the file and include more lines.")
+        updated = content.replace(old_text, new_text)
+        if target.suffix == ".py":
+            compile(updated, relative, "exec")  # refuse broken code before asking
+        self._authorize("edit_project_file", {"file": relative, "old": old_text, "new": new_text})
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+        backup = self.repository / BACKUP_DIR / stamp
+        (backup / relative).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(target, backup / relative)
+        manifest = {"created_at": stamp, "files": [{"path": relative, "existed": True}]}
+        (backup / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+        target.write_text(updated, encoding="utf-8")
+        return stamp
+
+    def create_file(self, relative: str, content: str) -> str:
+        """Add a new Python or Markdown file, for example a module for a new feature."""
+        self._check_writable(relative)
+        target = self._safe_path(relative)
+        allowed_extensions = {
+            ".py", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini",
+            ".cfg", ".sh", ".ps1", ".bat", ".cmd", ".js", ".jsx", ".ts",
+            ".tsx", ".html", ".htm", ".css", ".scss", ".java", ".kt", ".go",
+            ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql",
+            ".xml", ".properties", ".env.example",
+        }
+        if target.suffix.lower() not in allowed_extensions or target.exists():
+            raise PermissionError("Only new files with a supported source/configuration extension can be created.")
+        if target.suffix.lower() == ".py":
+            compile(content, relative, "exec")
+        self._authorize("create_project_file", {"file": relative, "content": content})
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return relative
 
     def apply_patch(self, patch: str) -> str:
         if not isinstance(patch, str) or not patch.strip() or len(patch) > 500_000:
             raise ValueError("Patch is empty or exceeds the 500 KB safety limit.")
         paths = self._changed_paths(patch)
+        for path in paths:
+            self._check_writable(path)
         check = self._git(["apply", "--check", "--"], patch)
         if check.returncode:
             raise RuntimeError("Git rejected the patch during validation.")
@@ -164,7 +248,7 @@ class SelfRepair:
             raise RuntimeError("No tracked Python files were found to compile.")
         commands = [[sys.executable, "-m", "py_compile", *python_files]]
         if run_tests:
-            commands.append([sys.executable, "-m", "pytest", "-q"])
+            commands.append([sys.executable, "-m", "unittest", "discover", "-s", "tests"])
         self._authorize("run_project_checks", {"commands": commands})
         outputs = []
         for command in commands:
