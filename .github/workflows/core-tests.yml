@@ -7,6 +7,7 @@ on:
       - fix/human-screen-control
   pull_request:
     branches:
+      - feature/full-autonomy-core
       - feature/gemini-live
       - feature/natural-conversation
 
