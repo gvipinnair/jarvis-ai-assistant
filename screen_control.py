@@ -289,7 +289,7 @@ class ScreenController:
             pyautogui.hotkey("ctrl", "f")
             time.sleep(0.45)
             pyperclip.copy(name)
-            pyautogui.hotkey("ctrl", "a")
+            self._select_field(pyautogui)
             pyautogui.hotkey("ctrl", "v")
             time.sleep(0.9)
         finally:
