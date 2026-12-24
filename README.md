@@ -55,7 +55,7 @@ Use Python 3.12 and PowerShell.
 - JARVIS_LIVE_VOICE: defaults to Aoede.
 - JARVIS_MIC_DEVICE: tested microphone device index, default 1.
 - JARVIS_SPEAKER_DEVICE: tested speaker device index, default 3.
-- JARVIS_WAKE_THRESHOLD: local wake-word threshold, default 0.45.
+- JARVIS_WAKE_THRESHOLD: local wake-word threshold, default 0.25. Lower values improve wake sensitivity but may increase false activations.
 - JARVIS_IDLE_SLEEP_SECONDS: inactivity timeout before returning to local wake-word standby, default 300 seconds. It does not stop the wake-word listener.
 
 ## Local data and privacy
