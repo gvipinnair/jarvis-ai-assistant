@@ -533,9 +533,9 @@ def ensure_windows_startup():
         executable = pythonw if pythonw.is_file() else Path(sys.executable)
         command = startup / "JARVIS.cmd"
         command.write_text(
-            "@echo off\\n"
-            f'cd /d "{project}"\\n'
-            f'start "" "{executable}" "{Path(__file__).resolve()}"\\n',
+            "@echo off\n"
+            f'cd /d "{project}"\n'
+            f'start "" "{executable}" "{Path(__file__).resolve()}"\n',
             encoding="utf-8",
         )
     except Exception as exc:
