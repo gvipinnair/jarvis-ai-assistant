@@ -377,7 +377,31 @@ class ScreenController:
             "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
             "playpause", "nexttrack", "prevtrack", "volumeup", "volumedown", "volumemute",
         }
-        normalized = str(key).strip().lower()
+        normalized = " ".join(str(key).strip().lower().replace("_", " ").replace("-", " ").split())
+
+        # Natural-language browser navigation aliases are shortcuts, not single keys.
+        # Route them through the existing shortcut allowlist rather than weakening it.
+        browser_navigation = {
+            "browser back": ("alt", "left"),
+            "go back": ("alt", "left"),
+            "back": ("alt", "left"),
+            "browser forward": ("alt", "right"),
+            "go forward": ("alt", "right"),
+            "forward": ("alt", "right"),
+            "browser refresh": ("ctrl", "r"),
+            "refresh browser": ("ctrl", "r"),
+            "reload browser": ("ctrl", "r"),
+        }
+        shortcut = browser_navigation.get(normalized)
+        if shortcut:
+            title = self.foreground_window_title()
+            if title and not self._matches(title, ("chrome", "edge", "firefox", "browser")):
+                raise ScreenControlError(
+                    f"Browser navigation was requested, but the focused window is {title!r}. "
+                    "Bring the browser forward and retry."
+                )
+            self.hotkey(shortcut)
+            return
         if normalized not in allowed:
             raise ValueError("That key is not in the JARVIS single-key allowlist.")
         if normalized == "enter":
