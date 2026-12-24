@@ -31,6 +31,7 @@ class AutonomyPolicy:
         "get_recent_errors": ActionLevel.READ_ONLY,
         "edit_project_file": ActionLevel.CONFIRM,
         "create_project_file": ActionLevel.CONFIRM,
+        "sleep_jarvis": ActionLevel.ROUTINE,
         "publish_changes": ActionLevel.CONFIRM,
         "play_youtube": ActionLevel.ROUTINE,
         "confirm_pending_action": ActionLevel.ROUTINE,
