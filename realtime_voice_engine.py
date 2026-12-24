@@ -72,6 +72,12 @@ from PySide6.QtCore import QObject, Signal
 
 
 SYSTEM_INSTRUCTIONS = """You are JARVIS, a natural, warm, capable desktop voice companion.
+The user wants a continuous natural conversation: do not require a wake phrase between
+turns, do not put yourself to sleep after inactivity, and never call sleep_jarvis unless
+the user explicitly asks you to stop listening. Understand follow-up phrases using the
+entire conversation context, including "all messages", "the rest", "continue", "that chat"
+and corrections. Do not ask which specific message when the user clearly asked for all
+messages in the selected chat.
 Address the user as Boss occasionally, not in every sentence. Speak in the same
 language the user uses: English, Malayalam, or Tamil. Understand code-switching
 between these languages and reply naturally in the language of the latest utterance.
@@ -110,6 +116,20 @@ Numbered items are counted from the top starting at 1. For "Gmail account N", op
 https://mail.google.com/mail/u/N-1/#imp (account 2 is u/1), then verify the email address
 shown; if it may not be the one meant, open the account menu and check. The gmail_ tools
 read only the single account connected to JARVIS, so use the browser for any other account.
+For WhatsApp contact/chat search, ALWAYS call whatsapp_search with the spoken contact
+name. Never guess coordinates for the search field and never use click_screen plus
+type_text to search for a contact. After whatsapp_search, inspect the screenshot, select
+the exact matching chat, verify its name in the header, and continue in that chat.
+
+When the user says "read all messages", "read the whole chat", "what did they message",
+or equivalent, read the messages visible in the selected chat and continue scrolling
+up in manageable steps to inspect earlier messages until the beginning or a clear
+loading/availability limit. Keep the messages in chronological order, distinguish
+incoming from outgoing, and summarize/read all retrieved messages. Do not stop after
+two messages and do not ask the user to name a specific message. If the user says
+"only today's messages" or names a date, restrict the reading to that period. Never
+claim to have read messages that were not visible.
+
 For searching inside a site, prefer a search URL or clicking the result. Use press_key
 enter with intent "search" or "navigate" only when Enter cannot send or submit anything.
 Browser navigation commands: for "go back", "previous page" or "browser back", call
@@ -353,7 +373,7 @@ class RealtimeVoiceWorker(QObject):
             {"name": "open_app", "description": "Open or switch to any application installed on this PC, for example Telegram, Spotify, Excel or Settings. Always try this before saying something cannot be opened.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
             {"name": "window_control", "description": "Minimize, maximize, restore down or close a window. Without app it acts on the window in front. Never click the title bar buttons instead.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["minimize", "maximize", "restore", "close"]}, "app": {"type": "STRING"}}, "required": ["action"]}},
             {"name": "close_app", "description": "Close one application by name, for example WhatsApp. Only that app is closed. Always use this to close an app, never a shortcut.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
-            {"name": "whatsapp_search", "description": "In the open WhatsApp app, put a contact name into the chat search by keyboard. Then click the matching chat.", "parameters": {"type": "OBJECT", "properties": {"name": {"type": "STRING"}}, "required": ["name"]}},
+            {"name": "whatsapp_search", "description": "REQUIRED for searching a WhatsApp contact or chat. Uses the keyboard to focus WhatsApp chat search and enter the exact contact name; do not use guessed screen coordinates.", "parameters": {"type": "OBJECT", "properties": {"name": {"type": "STRING"}}, "required": ["name"]}},
             {"name": "open_url", "description": "Open a clearly identified, complete HTTP or HTTPS website URL. Never guess a domain from unclear speech.", "parameters": {"type": "OBJECT", "properties": {"url": {"type": "STRING"}}, "required": ["url"]}},
             {"name": "search_web", "description": "Search Google for the exact topic or phrase the user spoke. Use this for 'search ...' and for unclear website names; never invent a domain.", "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING"}}, "required": ["query"]}},
             {"name": "scroll_screen", "description": "Perform ONE scroll for this user instruction. Use speed slow/normal/fast; for faster use one fast call, never repeat the same scroll. amount is bounded wheel steps.", "parameters": {"type": "OBJECT", "properties": {"direction": {"type": "STRING", "enum": ["up", "down"]}, "amount": {"type": "INTEGER"}, "speed": {"type": "STRING", "enum": ["slow", "normal", "fast"]}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["direction"]}},
@@ -620,7 +640,7 @@ class RealtimeVoiceWorker(QObject):
                         if self._active.is_set():
                             self.status_changed.emit("LISTENING")
                         else:
-                            self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
+                            self.status_changed.emit('STANDBY · SAY "JARVIS"')
 
                         near_miss = [0.0]
 
@@ -863,7 +883,7 @@ class RealtimeVoiceWorker(QObject):
                         async def monitor_idle():
                             while not self._stop_event.is_set():
                                 await asyncio.sleep(0.25)
-                                if (self._active.is_set() and
+                                if (self.idle_sleep_seconds > 0 and self._active.is_set() and
                                         time.monotonic() - self._last_activity >= self.idle_sleep_seconds):
                                     self._active.clear()
                                     ack_muted.clear()
@@ -885,7 +905,7 @@ class RealtimeVoiceWorker(QObject):
                                         except asyncio.QueueEmpty:
                                             break
                                     wake_model.reset()
-                                    self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
+                                    self.status_changed.emit('STANDBY · SAY "JARVIS"')
 
                         async def keep_session_alive():
                             # The Live API may close an otherwise healthy WebSocket when
