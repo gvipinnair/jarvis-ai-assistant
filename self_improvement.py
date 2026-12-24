@@ -171,8 +171,15 @@ class SelfRepair:
         """Add a new Python or Markdown file, for example a module for a new feature."""
         self._check_writable(relative)
         target = self._safe_path(relative)
-        if target.suffix.lower() not in {".py", ".md"} or target.exists():
-            raise PermissionError("Only new .py or .md files can be created.")
+        allowed_extensions = {
+            ".py", ".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini",
+            ".cfg", ".sh", ".ps1", ".bat", ".cmd", ".js", ".jsx", ".ts",
+            ".tsx", ".html", ".htm", ".css", ".scss", ".java", ".kt", ".go",
+            ".rs", ".c", ".h", ".cpp", ".hpp", ".cs", ".php", ".rb", ".sql",
+            ".xml", ".properties", ".env.example",
+        }
+        if target.suffix.lower() not in allowed_extensions or target.exists():
+            raise PermissionError("Only new files with a supported source/configuration extension can be created.")
         if target.suffix.lower() == ".py":
             compile(content, relative, "exec")
         self._authorize("create_project_file", {"file": relative, "content": content})
