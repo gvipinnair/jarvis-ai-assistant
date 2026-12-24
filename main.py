@@ -473,7 +473,7 @@ class ArcReactor(QOpenGLWidget):
         self.listener_thread = QThread(self)
         self.listener = RealtimeVoiceWorker(
             device_index=int(os.getenv("JARVIS_MIC_DEVICE", "1")),
-            idle_sleep_seconds=int(os.getenv("JARVIS_IDLE_SLEEP_SECONDS", "300")),
+            idle_sleep_seconds=int(os.getenv("JARVIS_IDLE_SLEEP_SECONDS", "0")),
             wake_word=os.getenv("JARVIS_WAKE_WORD", "jarvis"),
             model=os.getenv("GEMINI_LIVE_MODEL", "gemini-3.8-live"),
             voice=os.getenv("JARVIS_GEMINI_VOICE", os.getenv("JARVIS_LIVE_VOICE", "Aoede")),
