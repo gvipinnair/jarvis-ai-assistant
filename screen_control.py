@@ -221,33 +221,94 @@ class ScreenController:
         except Exception:
             pass
         try:
+            if whatsapp:
+                return self._paste_verified(pyautogui, pyperclip, text)
             pyperclip.copy(text)
             time.sleep(0.1)
-            if whatsapp:
-                pyautogui.hotkey("ctrl", "a")  # replace the draft instead of appending
             pyautogui.hotkey("ctrl", "v")
             # Some apps read the clipboard late; do not restore it too early.
             time.sleep(0.8)
-            if not whatsapp:
-                return "Paste sent but NOT verified. Check the screenshot shows the text before saying it was typed."
-            marker = "jarvis-not-copied"
-            pyperclip.copy(marker)
-            pyautogui.hotkey("ctrl", "a")
-            pyautogui.hotkey("ctrl", "c")
-            time.sleep(0.3)
-            found = pyperclip.paste().replace("\r\n", "\n")
-            if found == marker or found.strip() != text.replace("\r\n", "\n").strip():
-                raise ScreenControlError(
-                    "The WhatsApp box does NOT contain exactly this text. Click inside the box and try again."
-                )
-            pyautogui.press("right")  # drop the selection, cursor at the end
-            return "Verified: the text is in the WhatsApp box. It has not been sent."
+            return "Paste sent but NOT verified. Check the screenshot shows the text before saying it was typed."
         finally:
             if previous_clipboard is not None:
                 try:
                     pyperclip.copy(previous_clipboard)
                 except Exception:
                     pass
+
+    @staticmethod
+    def _select_field(pyautogui) -> None:
+        """Select what is in the focused box. Unlike ctrl+a, it does not grab the whole app."""
+        pyautogui.hotkey("ctrl", "end")
+        pyautogui.hotkey("ctrl", "shift", "home")
+
+    def _read_field(self, pyautogui, pyperclip) -> str:
+        marker = "jarvis-not-copied"
+        pyperclip.copy(marker)
+        self._select_field(pyautogui)
+        pyautogui.hotkey("ctrl", "c")
+        time.sleep(0.3)
+        value = pyperclip.paste()
+        pyautogui.hotkey("ctrl", "end")  # drop the selection, cursor at the end
+        return "" if value == marker else value.replace("\r\n", "\n").strip()
+
+    def _paste_verified(self, pyautogui, pyperclip, text: str) -> str:
+        """Replace the focused box with text and read it back."""
+        self._select_field(pyautogui)
+        pyperclip.copy(text)
+        time.sleep(0.1)
+        pyautogui.hotkey("ctrl", "v")
+        time.sleep(0.8)
+        if self._read_field(pyautogui, pyperclip) != text.replace("\r\n", "\n").strip():
+            raise ScreenControlError(
+                "The WhatsApp box does NOT contain exactly this text, so the click missed the box. "
+                "Look at a new screenshot and aim at the box, or use whatsapp_search to find a chat."
+            )
+        return "Verified: the text is in the WhatsApp box. It has not been sent."
+
+    def whatsapp_search(self, name: str) -> str:
+        """Type a contact name into the chat-list search using the keyboard, no aiming needed."""
+        name = " ".join(str(name).split())
+        if not name or len(name) > 100:
+            raise ValueError("Say which contact to look for.")
+        pyautogui, _, _, pyperclip = self._desktop_modules()
+        self._require_window("WhatsApp")
+        previous = None
+        try:
+            previous = pyperclip.paste()
+        except Exception:
+            pass
+        try:
+            pyautogui.hotkey("ctrl", "f")
+            time.sleep(0.5)
+            self._paste_verified(pyautogui, pyperclip, name)
+            time.sleep(0.8)
+        finally:
+            if previous is not None:
+                pyperclip.copy(previous)
+        return f"Searched WhatsApp for {name!r}. Click the matching chat in the screenshot."
+
+    def close_app(self, app: str) -> str:
+        """Close one application's windows, never a terminal or JARVIS itself."""
+        name = " ".join(str(app).lower().split())
+        wanted = WINDOW_TITLES.get(name, name)
+        wanted = "microsoft edge" if wanted == "Edge" else wanted.lower()
+        if len(wanted) < 3 or wanted == "jarvis" or self._matches(wanted, TERMINAL_WINDOWS):
+            raise ScreenControlError("Terminals and JARVIS itself are not closed by voice.")
+
+        def clean(title: str) -> str:
+            return re.sub(r"^\(\d+\)\s*", "", title.replace("\u200b", "")).strip().lower()
+
+        pyautogui, _, _, _ = self._desktop_modules()
+        closed = 0
+        for window in pyautogui.getWindowsWithTitle(""):
+            title = clean(window.title)
+            if (title == wanted or title.endswith(f" - {wanted}")) and not self._matches(title, TERMINAL_WINDOWS):
+                window.close()
+                closed += 1
+        if not closed:
+            raise ScreenControlError(f"No open {name} window was found.")
+        return f"Asked {closed} {name} window(s) to close."
 
     def send_whatsapp_message(self, message: str, x: int, y: int) -> str:
         """Send the draft in the WhatsApp box, only if it is exactly the approved text."""
@@ -260,16 +321,6 @@ class ScreenController:
         current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
 
-        def read_box() -> str:
-            marker = "jarvis-not-copied"
-            pyperclip.copy(marker)
-            pyautogui.hotkey("ctrl", "a")
-            pyautogui.hotkey("ctrl", "c")
-            time.sleep(0.3)
-            value = pyperclip.paste()
-            pyautogui.press("right")
-            return "" if value == marker else value.replace("\r\n", "\n").strip()
-
         previous = None
         try:
             previous = pyperclip.paste()
@@ -279,11 +330,11 @@ class ScreenController:
             pyautogui.click(x=mapped_x, y=mapped_y)
             time.sleep(0.4)
             self._require_window("WhatsApp")
-            if read_box() != expected:
+            if self._read_field(pyautogui, pyperclip) != expected:
                 raise ScreenControlError("Not sent: the box does not contain the approved message.")
             pyautogui.press("enter")
             time.sleep(0.8)
-            if read_box() == expected:
+            if self._read_field(pyautogui, pyperclip) == expected:
                 raise ScreenControlError("Not sent: the message is still in the box after Enter.")
             return "Sent: the message left the WhatsApp box. Check the screenshot shows it in the chat."
         finally:
@@ -336,6 +387,11 @@ class ScreenController:
             raise ValueError("Secure and command-running key combinations are blocked.")
         title = self.foreground_window_title()
         in_terminal = self._matches(title, TERMINAL_WINDOWS)
+        if {"alt", "f4"} <= pressed:
+            raise ValueError("Alt+F4 closes whatever is in front. Use close_app with the app name.")
+        closes = "ctrl" in pressed and pressed & {"w", "f4"}
+        if closes and (in_terminal or title.strip().lower() == "jarvis"):
+            raise ValueError("That would close the terminal or JARVIS. Use close_app with the app name.")
         risky = (
             "enter" in pressed
             or {"shift", "delete"} <= pressed

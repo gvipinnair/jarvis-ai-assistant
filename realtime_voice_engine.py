@@ -115,9 +115,11 @@ open. These are habits, not fixed scripts, so apply the same sense to any app or
   right one with open_app, look again, then retry another way.
 
 Messaging someone, for example "drop a message to Sultan": if the user did not say what
-to write, ask only that. Then open_app whatsapp, look, type the name into the search box
-with type_text (window WhatsApp with its x and y), look, click the matching chat, check the
-name at the top, type_text the message into the message box, then send_whatsapp_message.
+to write, ask only that. Then open_app whatsapp, whatsapp_search the name, look, click the
+matching chat, check the name at the top, type_text the message into the message box at the
+bottom (window WhatsApp with its x and y), then send_whatsapp_message. If they say "say hi"
+and it is not clear to whom, ask who.
+To close an app use close_app with only the app the user named, once. Never close anything else.
 If several people match the name, ask which one. When asking to confirm, say who it goes
 to and what it says. If the user only asked to type it, stop and say it is not sent yet.
 
@@ -287,6 +289,8 @@ class RealtimeVoiceWorker(QObject):
             {"name": "complete_reminder", "description": "Mark a reminder complete when the user asks.", "parameters": {"type": "OBJECT", "properties": {"reminder_id": {"type": "INTEGER"}}, "required": ["reminder_id"]}},
             {"name": "play_youtube", "description": "Play a song or video on YouTube in one step. Use for any request to play music or video.", "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING", "description": "Song or video, with artist or film if known"}}, "required": ["query"]}},
             {"name": "open_app", "description": "Open or switch to any application installed on this PC, for example Telegram, Spotify, Excel or Settings. Always try this before saying something cannot be opened.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
+            {"name": "close_app", "description": "Close one application by name, for example WhatsApp. Only that app is closed. Always use this to close an app, never a shortcut.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
+            {"name": "whatsapp_search", "description": "In the open WhatsApp app, put a contact name into the chat search by keyboard. Then click the matching chat.", "parameters": {"type": "OBJECT", "properties": {"name": {"type": "STRING"}}, "required": ["name"]}},
             {"name": "open_url", "description": "Open a normal HTTP or HTTPS website in the default browser. Does not submit data.", "parameters": {"type": "OBJECT", "properties": {"url": {"type": "STRING"}}, "required": ["url"]}},
             {"name": "scroll_screen", "description": "Scroll the current window a small amount as routine reversible navigation. Does not click or submit anything.", "parameters": {"type": "OBJECT", "properties": {"direction": {"type": "STRING", "enum": ["up", "down"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["direction"]}},
             {"name": "gmail_list_important", "description": "Read recent important inbox message metadata and snippets from the user's Gmail account. Use only when the user asks to check or summarize important email. Read-only; no permission prompt.", "parameters": {"type": "OBJECT", "properties": {"limit": {"type": "INTEGER"}}}},
@@ -297,7 +301,7 @@ class RealtimeVoiceWorker(QObject):
             frame = await asyncio.to_thread(screen_tools.capture_screen)
             await live_session.send_realtime_input(video=types.Blob(data=frame, mime_type="image/jpeg"))
 
-        desktop_actions = {"open_app", "open_url", "scroll_screen", "click_screen", "type_text", "press_key", "hotkey", "send_whatsapp_message", "play_youtube"}
+        desktop_actions = {"open_app", "close_app", "whatsapp_search", "open_url", "scroll_screen", "click_screen", "type_text", "press_key", "hotkey", "send_whatsapp_message", "play_youtube"}
 
         async def run_tool(function_name, arguments, live_session):
             """Execute one call, then show the model the result of desktop actions."""
@@ -362,6 +366,10 @@ class RealtimeVoiceWorker(QObject):
                 return await asyncio.to_thread(youtube.play, str(arguments["query"]), screen_tools.play_url)
             if function_name == "open_app":
                 return await asyncio.to_thread(screen_tools.open_app, str(arguments["app"]))
+            if function_name == "close_app":
+                return await asyncio.to_thread(screen_tools.close_app, str(arguments["app"]))
+            if function_name == "whatsapp_search":
+                return await asyncio.to_thread(screen_tools.whatsapp_search, str(arguments["name"]))
             if function_name == "open_url":
                 return await asyncio.to_thread(screen_tools.open_url, str(arguments["url"]))
             if function_name == "scroll_screen":

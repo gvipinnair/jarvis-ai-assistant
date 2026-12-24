@@ -16,7 +16,7 @@ class FakeDesktop:
         if keys == ("ctrl", "v"):
             self.box = self.clip if self.selected else self.box + self.clip
             self.selected = False
-        elif keys == ("ctrl", "a"):
+        elif keys == ("ctrl", "shift", "home"):
             self.selected = True
         elif keys == ("ctrl", "c") and self.selected:
             self.clip = self.box

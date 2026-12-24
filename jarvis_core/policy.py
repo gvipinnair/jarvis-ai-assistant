@@ -37,6 +37,8 @@ class AutonomyPolicy:
         "create_reminder": ActionLevel.ROUTINE,
         "complete_reminder": ActionLevel.ROUTINE,
         "open_app": ActionLevel.ROUTINE,
+        "close_app": ActionLevel.ROUTINE,
+        "whatsapp_search": ActionLevel.ROUTINE,
         "open_url": ActionLevel.ROUTINE,
         "scroll_screen": ActionLevel.ROUTINE,
         "capture_screen": ActionLevel.ROUTINE,
