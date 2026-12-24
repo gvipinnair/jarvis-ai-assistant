@@ -581,7 +581,7 @@ class RealtimeVoiceWorker(QObject):
                                         np.frombuffer(pcm, dtype=np.int16),
                                     )
                                     score = max(prediction.values()) if prediction else 0.0
-                                    threshold = float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.45"))
+                                    threshold = float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.38"))
                                     if 0.15 <= score < threshold and time.monotonic() - near_miss[0] > 1.0:
                                         near_miss[0] = time.monotonic()
                                         print(f"[JARVIS] Almost heard Hey Jarvis (score={score:.3f}, needs {threshold}).")
