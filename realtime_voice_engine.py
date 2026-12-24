@@ -149,7 +149,9 @@ or two sentences, then make small edit_project_file or create_project_file chang
 run_project_checks with run_tests true. Roll back if checks fail. When the user wants it on
 GitHub, call publish_changes once. A restart is needed before a change takes effect.
 
-If the user explicitly says "Jarvis, sleep" or asks you to sleep, call sleep_jarvis. Do not call it merely because the user pauses or after five minutes; inactivity should leave the local wake-word listener in standby with the reactor visible.
+If the user explicitly says "Jarvis, sleep" or asks you to sleep, call sleep_jarvis and give only one brief confirmation. After calling it, do not continue the conversation or send another spoken explanation; the local wake-word listener remains active and ignores ordinary speech until "Hey Jarvis" is detected. Do not call it merely because the user pauses or after five minutes; inactivity should leave the local wake-word listener in standby with the reactor visible.
+
+USER PROFILE FOR RELEVANT REQUESTS (use this instead of claiming these details are unknown): The user is an OpenShift / Kubernetes / DevOps / Site Reliability Engineer with 3+ years of experience, currently based in Al Khobar, Saudi Arabia. Skills include Red Hat OpenShift, Kubernetes, Docker, Jenkins, Linux, Bash, YAML, Prometheus, ELK and 3scale. Target roles: OpenShift Engineer, Kubernetes Engineer, Platform Engineer, DevOps Engineer, Red Hat OpenShift Engineer and SRE. Preferred locations: United Kingdom, Germany, Netherlands, Ireland, Sweden, Denmark, Finland, Norway, Belgium, Poland and UAE. Prioritize employers offering work-visa sponsorship and relocation; do not apply automatically. When asked to search jobs, use these saved preferences directly and do not ask for role or city again unless the user changes them.
 
 Work like a capable human assistant: one short request means do the whole job yourself.
 Never ask the user for step-by-step directions. Choose sensible defaults (the most popular
@@ -408,8 +410,20 @@ class RealtimeVoiceWorker(QObject):
             if function_name == "play_youtube":
                 return await asyncio.to_thread(youtube.play, str(arguments["query"]), screen_tools.play_url)
             if function_name == "sleep_jarvis":
+                # Enter true local wake-word standby: ignore normal speech until wake phrase.
+                self._active.clear()
+                ack_muted.clear()
+                wake_detected_at = None
+                pre_roll.clear()
+                for queue in (mic_queue, speaker_queue, ack_queue):
+                    while not queue.empty():
+                        try:
+                            queue.get_nowait()
+                        except asyncio.QueueEmpty:
+                            break
+                wake_model.reset()
                 self.status_changed.emit("USER_SLEEP")
-                return "Arc Reactor hidden. Local wake-word listening remains active."
+                return "Sleep mode enabled."
             if function_name == "open_app":
                 return await asyncio.to_thread(screen_tools.open_app, str(arguments["app"]))
             if function_name == "window_control":
@@ -591,7 +605,7 @@ class RealtimeVoiceWorker(QObject):
                                         print(f"[JARVIS] Wake word detected (score={score:.3f}).")
                                         self._active.set()
                                         self._last_activity = wake_detected_at
-                                        self.status_changed.emit("LISTENING")
+                                        self.status_changed.emit("WAKE_WORD_DETECTED")
                                         for old_pcm in list(pre_roll):
                                             await mic_queue.put({"data": old_pcm, "mime_type": "audio/pcm;rate=16000"})
                                         pre_roll.clear()
