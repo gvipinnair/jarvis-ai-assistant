@@ -12,6 +12,8 @@ import shutil
 import subprocess
 import webbrowser
 from pathlib import Path
+
+import app_launcher
 from urllib.parse import urlparse
 from typing import Callable, Iterable
 
@@ -206,6 +208,8 @@ class ScreenController:
             mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
             pyautogui.click(x=mapped_x, y=mapped_y)
             time.sleep(0.4)
+            if whatsapp:
+                self._require_window("WhatsApp")
 
         previous_clipboard = None
         try:
@@ -270,6 +274,7 @@ class ScreenController:
         try:
             pyautogui.click(x=mapped_x, y=mapped_y)
             time.sleep(0.4)
+            self._require_window("WhatsApp")
             if read_box() != expected:
                 raise ScreenControlError("Not sent: the box does not contain the approved message.")
             pyautogui.press("enter")
@@ -303,20 +308,37 @@ class ScreenController:
             )
             if not harmless:
                 self._confirm_consequential("press_enter", {"window": title, "may_submit_or_send": True})
+        if normalized == "delete":
+            title = self.foreground_window_title()
+            if "explorer" in title.lower():
+                self._confirm_consequential("delete_files", {"window": title})
         pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.press(normalized)
 
     def hotkey(self, keys: Iterable[str]) -> None:
-        """Send an allowlisted shortcut; Ctrl+Enter requires approval because it may submit."""
+        """Send a keyboard shortcut; ones that send, delete or run text need approval."""
         normalized = tuple(str(key).strip().lower() for key in keys)
         allowed = {
-            "ctrl", "alt", "shift", "win", "tab", "esc", "escape",
-            "c", "v", "x", "a", "s", "f", "w", "t", "n", "l",
+            "ctrl", "alt", "shift", "win", "tab", "esc", "escape", "enter", "space",
+            "delete", "backspace", "up", "down", "left", "right", "home", "end",
+            "pageup", "pagedown", "+", "-",
+            *"abcdefghijklmnopqrstuvwxyz0123456789", *(f"f{n}" for n in range(1, 13)),
         }
         if not 1 <= len(normalized) <= 3 or any(key not in allowed for key in normalized):
-            raise ValueError("Hotkey is not in the JARVIS allowlist.")
-        if {"ctrl", "alt", "delete"}.issubset(set(normalized)):
-            raise ValueError("Secure system key combinations are blocked.")
+            raise ValueError("That is not a supported keyboard shortcut.")
+        pressed = set(normalized)
+        if {"ctrl", "alt", "delete"} <= pressed or pressed & {"win"} and pressed & {"r", "x"}:
+            raise ValueError("Secure and command-running key combinations are blocked.")
+        title = self.foreground_window_title()
+        in_terminal = self._matches(title, TERMINAL_WINDOWS)
+        risky = (
+            "enter" in pressed
+            or {"shift", "delete"} <= pressed
+            or ("delete" in pressed and "explorer" in title.lower())
+            or (in_terminal and (pressed & {"v"} or {"ctrl", "c"} <= pressed))
+        )
+        if risky:
+            self._confirm_consequential("press_shortcut", {"keys": list(normalized), "window": title})
         pyautogui, _, _, _ = self._desktop_modules()
         pyautogui.hotkey(*normalized)
 
@@ -338,7 +360,7 @@ class ScreenController:
         return False
 
     def open_app(self, app: str) -> str:
-        """Launch only a fixed set of common desktop applications."""
+        """Open a common application directly, or any other one from the Start menu."""
         name = " ".join(str(app).lower().split())
         commands = {
             "notepad": "notepad.exe",
@@ -362,7 +384,7 @@ class ScreenController:
             return "Opened WhatsApp."
         executable = commands.get(name)
         if not executable:
-            raise ValueError("App is not in the JARVIS launch allowlist.")
+            return app_launcher.launch(name)
 
         resolved = shutil.which(executable)
         if not resolved and os.name == "nt" and name in {"chrome", "google chrome"}:

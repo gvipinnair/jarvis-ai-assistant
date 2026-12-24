@@ -6,6 +6,7 @@ import json
 import math
 import os
 import random
+import signal
 import sys
 from pathlib import Path
 
@@ -19,7 +20,6 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from OpenGL.GL import *
-from confirm_panel import ConfirmPanel
 from intro import AssemblyIntro
 from realtime_voice_engine import RealtimeVoiceWorker
 
@@ -54,8 +54,6 @@ class ArcReactor(QOpenGLWidget):
         self.drag_offset = None
         self.listener = None
         self.listener_thread = None
-        self.confirm_panel = ConfirmPanel()
-        self.confirm_panel.answered.connect(self.answer_confirmation)
         self.closing = False
         self.gl_ready = False
         self._torus_lists = {}
@@ -467,20 +465,12 @@ class ArcReactor(QOpenGLWidget):
         self.listener_thread.started.connect(self.listener.run)
         self.listener.status_changed.connect(self.set_state)
         self.listener.error.connect(self.on_error)
-        self.listener.confirmation_changed.connect(self.show_confirmation)
         self.listener.finished.connect(self.listener_thread.quit)
         self.listener.finished.connect(self.listener.deleteLater)
         self.listener_thread.finished.connect(self.listener_stopped)
         self.listener_thread.start()
         print("[JARVIS] Starting voice engine...")
         self.set_state("standby")
-
-    def show_confirmation(self, text):
-        self.confirm_panel.show_request(text, self.frameGeometry())
-
-    def answer_confirmation(self, approved):
-        if self.listener is not None:
-            self.listener.answer_confirmation(approved)
 
     def on_error(self, message):
         print(f"[JARVIS] {message}")
@@ -547,6 +537,8 @@ if __name__ == "__main__":
     reactor.move(screen.right() - reactor.width() - 8, screen.center().y() - reactor.height() // 2)
     reactor.setWindowOpacity(0.0)
     reactor.show()
+    # Ctrl+C closes JARVIS cleanly instead of breaking a frame halfway through drawing.
+    signal.signal(signal.SIGINT, lambda *_: QTimer.singleShot(0, reactor.close))
     # Give OpenGL a moment to draw the first frame before breaking it into pieces.
     QTimer.singleShot(400, lambda: reactor.play_intro(reactor.start_listener))
     sys.exit(app.exec())

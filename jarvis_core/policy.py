@@ -30,6 +30,8 @@ class AutonomyPolicy:
         "search_project_code": ActionLevel.READ_ONLY,
         "get_recent_errors": ActionLevel.READ_ONLY,
         "edit_project_file": ActionLevel.CONFIRM,
+        "create_project_file": ActionLevel.CONFIRM,
+        "publish_changes": ActionLevel.CONFIRM,
         "confirm_pending_action": ActionLevel.ROUTINE,
         "create_reminder": ActionLevel.ROUTINE,
         "complete_reminder": ActionLevel.ROUTINE,

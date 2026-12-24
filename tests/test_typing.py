@@ -76,6 +76,26 @@ class TypingTests(unittest.TestCase):
         self.assertIn("Sent", controller.send_whatsapp_message("naan nalaiku varen", 500, 950))
         self.assertEqual(desktop.sent, "naan nalaiku varen")
 
+    def test_no_ctrl_c_when_the_click_leaves_whatsapp(self):
+        desktop = FakeDesktop(box_focused=True)
+        pressed = []
+        desktop.hotkey = lambda *keys: pressed.append(keys)
+        controller = controller_for(desktop)
+        titles = iter(["WhatsApp", "WhatsApp"])
+        controller.foreground_window_title = lambda: next(titles, "Windows PowerShell")
+        with self.assertRaises(ScreenControlError):
+            controller.type_text("hello", "WhatsApp", 500, 950)
+        self.assertEqual(pressed, [])
+
+    def test_risky_shortcuts_need_approval(self):
+        controller = controller_for(FakeDesktop(box_focused=True), title="Documents - File Explorer")
+        controller._approval_callback = lambda action, details: False
+        for keys in (["shift", "delete"], ["delete"], ["ctrl", "enter"]):
+            with self.assertRaises(PermissionError):
+                controller.hotkey(keys)
+        with self.assertRaises(ValueError):
+            controller.hotkey(["win", "r"])
+
     def test_fails_when_nothing_arrives(self):
         with self.assertRaises(ScreenControlError):
             controller_for(FakeDesktop(box_focused=False)).type_text("hello", "WhatsApp", 500, 950)

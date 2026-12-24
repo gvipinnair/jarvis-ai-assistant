@@ -95,10 +95,11 @@ class SelfRepair:
         return unique
 
     def list_files(self) -> list[str]:
-        tracked = self._git(["ls-files", "-z"]).stdout
+        tracked = self._git(["ls-files", "-z"]).stdout.split("\0")
+        new = self._git(["ls-files", "-z", "--others", "--exclude-standard"]).stdout.split("\0")
         return [
-            name for name in tracked.split("\0")
-            if Path(name).suffix.lower() in READABLE_SUFFIXES
+            name for name in tracked + [n for n in new if n.endswith((".py", ".md"))]
+            if name and Path(name).suffix.lower() in READABLE_SUFFIXES
         ]
 
     def _share_code(self) -> None:
@@ -165,6 +166,19 @@ class SelfRepair:
         (backup / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
         target.write_text(updated, encoding="utf-8")
         return stamp
+
+    def create_file(self, relative: str, content: str) -> str:
+        """Add a new Python or Markdown file, for example a module for a new feature."""
+        self._check_writable(relative)
+        target = self._safe_path(relative)
+        if target.suffix.lower() not in {".py", ".md"} or target.exists():
+            raise PermissionError("Only new .py or .md files can be created.")
+        if target.suffix.lower() == ".py":
+            compile(content, relative, "exec")
+        self._authorize("create_project_file", {"file": relative, "content": content})
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+        return relative
 
     def apply_patch(self, patch: str) -> str:
         if not isinstance(patch, str) or not patch.strip() or len(patch) > 500_000:

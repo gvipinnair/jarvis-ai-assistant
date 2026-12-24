@@ -111,11 +111,14 @@ Wait until the user has finished the message, then call type_text once with all 
 Never type a partial sentence, and type only the message, not the instruction.
 
 To send a typed WhatsApp message use send_whatsapp_message with the exact text.
-When the user asks you to fix yourself: get_recent_errors, search_project_code, read the
-relevant lines, explain the cause briefly, make the smallest edit_project_file change,
-then run_project_checks with run_tests true. Roll back if checks fail. A restart is needed
-before a fix takes effect, so never say it is fixed before that. Only commit or push to
-GitHub when the user asks: git_stage_files, git_commit_staged, then git_push.
+When the user asks you to fix or improve yourself: git_pull for the latest code,
+get_recent_errors, search_project_code and read the relevant files, explain the plan in one
+or two sentences, then make small edit_project_file or create_project_file changes and run
+run_project_checks with run_tests true. Roll back if checks fail. When the user wants it on
+GitHub, call publish_changes once. A restart is needed before a change takes effect.
+
+Never say you lack permission or cannot do something without trying your tools first.
+open_app opens any installed application. If a tool really fails, say the actual reason.
 
 Confirmation is required before sending messages, payments, purchases, deleting data,
 submitting consequential forms or anything irreversible. Set consequential=true on such a
@@ -145,7 +148,6 @@ class RealtimeVoiceWorker(QObject):
     transcript_ready = Signal(str)
     error = Signal(str)
     finished = Signal()
-    confirmation_changed = Signal(str)
 
     INPUT_RATE = 16000
     OUTPUT_RATE = 24000
@@ -170,15 +172,9 @@ class RealtimeVoiceWorker(QObject):
         self._session = None
         self._stage = "startup"
         self._gate = ConfirmationGate()
-        self._gate.on_change = self.confirmation_changed.emit
-        self._button_answers = deque()
         self._budget = ActionBudget()
         self._resume_handle = None
         self._recent_errors = deque(maxlen=10)
-
-    def answer_confirmation(self, approved: bool):
-        """Called from the GUI thread when a button is clicked."""
-        self._button_answers.append(bool(approved))
 
     def stop(self):
         self._stop_event.set()
@@ -242,6 +238,8 @@ class RealtimeVoiceWorker(QObject):
             {"name": "get_recent_errors", "description": "Recent tool failures from this session. Check this first when the user says something did not work.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "edit_project_file", "description": "Fix your own code by replacing old_text (must occur exactly once, without line numbers) with new_text. Needs confirmation. Safety files cannot be changed.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}, "old_text": {"type": "STRING"}, "new_text": {"type": "STRING"}}, "required": ["path", "old_text", "new_text"]}},
             {"name": "send_whatsapp_message", "description": "Send the message already typed in the WhatsApp box. message must be exactly that text, x and y (0-1000) the message box. Needs confirmation.", "parameters": {"type": "OBJECT", "properties": {"message": {"type": "STRING"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["message", "x", "y"]}},
+            {"name": "create_project_file", "description": "Create a new .py or .md file in your own project for a new feature. Needs confirmation.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}, "content": {"type": "STRING"}}, "required": ["path", "content"]}},
+            {"name": "publish_changes", "description": "Run the tests, commit your code changes and push them to GitHub with one confirmation.", "parameters": {"type": "OBJECT", "properties": {"message": {"type": "STRING"}}, "required": ["message"]}},
             {"name": "git_stage_files", "description": "Stage only the explicitly listed repository files after showing the exact file list for approval. Never stage secrets.", "parameters": {"type": "OBJECT", "properties": {"files": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["files"]}},
             {"name": "git_pull", "description": "Pull the current branch from origin using fast-forward-only after user approval.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "git_commit_staged", "description": "Commit only already-staged files after the staged file list and commit message are approved.", "parameters": {"type": "OBJECT", "properties": {"message": {"type": "STRING"}}, "required": ["message"]}},
@@ -257,7 +255,7 @@ class RealtimeVoiceWorker(QObject):
             {"name": "list_reminders", "description": "List pending local reminders. Read-only; no permission needed.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "get_due_reminders", "description": "Get local reminders whose due time has arrived. Read-only; no permission needed.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "complete_reminder", "description": "Mark a reminder complete when the user asks.", "parameters": {"type": "OBJECT", "properties": {"reminder_id": {"type": "INTEGER"}}, "required": ["reminder_id"]}},
-            {"name": "open_app", "description": "Open an allowlisted Windows application without a confirmation prompt. Supported apps: Notepad, Calculator, File Explorer, Chrome, Edge, VS Code, Terminal, Task Manager, WhatsApp.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
+            {"name": "open_app", "description": "Open or switch to any application installed on this PC, for example Telegram, Spotify, Excel or Settings. Always try this before saying something cannot be opened.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
             {"name": "open_url", "description": "Open a normal HTTP or HTTPS website in the default browser. Does not submit data.", "parameters": {"type": "OBJECT", "properties": {"url": {"type": "STRING"}}, "required": ["url"]}},
             {"name": "scroll_screen", "description": "Scroll the current window a small amount as routine reversible navigation. Does not click or submit anything.", "parameters": {"type": "OBJECT", "properties": {"direction": {"type": "STRING", "enum": ["up", "down"]}, "amount": {"type": "INTEGER"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["direction"]}},
             {"name": "gmail_list_important", "description": "Read recent important inbox message metadata and snippets from the user's Gmail account. Use only when the user asks to check or summarize important email. Read-only; no permission prompt.", "parameters": {"type": "OBJECT", "properties": {"limit": {"type": "INTEGER"}}}},
@@ -273,9 +271,6 @@ class RealtimeVoiceWorker(QObject):
         async def run_tool(function_name, arguments, live_session):
             """Execute one call, then show the model the result of desktop actions."""
             arguments = dict(arguments or {})
-            # While a question is open JARVIS must not touch the desktop (or press Yes itself).
-            if self._gate.pending and function_name in desktop_actions:
-                raise PermissionError("Waiting for the user's Yes or No. Do nothing on the desktop until then.")
             if function_name == "confirm_pending_action":
                 # The transcript of the answer can arrive after the tool call.
                 for _ in range(30):
@@ -364,6 +359,11 @@ class RealtimeVoiceWorker(QObject):
             if function_name == "edit_project_file":
                 backup = await asyncio.to_thread(repair_tools.edit_file, str(arguments["path"]), str(arguments["old_text"]), str(arguments["new_text"]))
                 return f"File changed, backup {backup}. Run run_project_checks, then tell the user to restart JARVIS."
+            if function_name == "create_project_file":
+                created = await asyncio.to_thread(repair_tools.create_file, str(arguments["path"]), str(arguments["content"]))
+                return f"Created {created}. Restart is needed before it takes effect."
+            if function_name == "publish_changes":
+                return await asyncio.to_thread(git_tools.publish, str(arguments["message"]))
             if function_name == "send_whatsapp_message":
                 return await asyncio.to_thread(screen_tools.send_whatsapp_message, str(arguments["message"]), int(arguments["x"]), int(arguments["y"]))
             if function_name == "git_status":
@@ -615,29 +615,6 @@ class RealtimeVoiceWorker(QObject):
                                             await asyncio.to_thread(memory_store.log_turn, "assistant", " ".join(assistant_turn_buffer))
                                             assistant_turn_buffer.clear()
 
-                        async def button_answers():
-                            while not self._stop_event.is_set():
-                                await asyncio.sleep(0.1)
-                                if not self._button_answers:
-                                    continue
-                                if not self._button_answers.popleft():
-                                    self._gate.clear()
-                                    note = "The user pressed No. The action was not performed."
-                                elif not self._gate.pending:
-                                    note = "That confirmation expired. Nothing was done."
-                                else:
-                                    async with tool_execution_lock:
-                                        try:
-                                            self._gate.press_yes()
-                                            result = await run_tool("confirm_pending_action", {}, session)
-                                            note = f"The user pressed Yes and the action ran: {str(result)[:4000]}"
-                                        except Exception as exc:
-                                            note = f"The user pressed Yes but it failed: {type(exc).__name__}: {exc}"
-                                            self._recent_errors.append(note)
-                                print(f"[JARVIS] {note[:500]}")
-                                async with send_lock:
-                                    await session.send_realtime_input(text=note + " Tell the user briefly and continue the task.")
-
                         async def play_speaker():
                             # Use steady 100 ms PCM writes instead of many tiny writes.
                             frame_bytes = int(self.OUTPUT_RATE * 0.10) * 2
@@ -766,7 +743,6 @@ class RealtimeVoiceWorker(QObject):
                             asyncio.create_task(send_microphone()),
                             asyncio.create_task(receive_gemini()),
                             asyncio.create_task(play_speaker()),
-                            asyncio.create_task(button_answers()),
                             asyncio.create_task(monitor_idle()),
                             asyncio.create_task(reminder_monitor()),
                             asyncio.create_task(keep_session_alive()),
