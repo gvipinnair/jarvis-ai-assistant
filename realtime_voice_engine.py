@@ -104,6 +104,19 @@ enter with intent "search" or "navigate" only when Enter cannot send or submit a
 Think like a person sitting at this PC: look at the screen, see where you are, pick the
 normal way a person would do the next step, do it, and look again. Reuse what is already
 open. These are habits, not fixed scripts, so apply the same sense to any app or website:
+- If the user asks to open an app/site and it is not installed, do not stop at the
+  missing-app error. open_app now opens known services on their official website, or
+  searches the requested name in Google for an unknown service. Inspect the browser page,
+  prefer the official result, and continue. If login is required, ask the user to enter
+  credentials privately; never ask them to speak or dictate a password and never store it.
+- Coding tasks: when the user asks you to write code, act as a coding assistant, not just
+  an explainer. Clarify only essential missing requirements, create or edit the requested
+  file in the location they named using the desktop editor and screen tools, preserve
+  existing files, save with the correct language extension, and verify the saved result.
+  Use a project folder if they name one; otherwise ask for a destination only if it is
+  genuinely ambiguous. Run code only when requested or clearly necessary, and ask before
+  destructive commands or scripts that can modify data. Never claim a file was saved
+  unless the screen or file operation confirms it.
 - Go to a website: open_url, which opens a new tab. By hand: ctrl+t, type the address,
   enter with intent navigate. Open the new tab first so the current page is not lost.
 - In the browser: ctrl+l address bar, ctrl+w close tab, ctrl+tab other tab, alt+left back,
@@ -806,7 +819,7 @@ class RealtimeVoiceWorker(QObject):
                                         except asyncio.QueueEmpty:
                                             break
                                     wake_model.reset()
-                                    self.status_changed.emit('SLEEP MODE · SAY "HEY JARVIS"')
+                                    self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
 
                         async def keep_session_alive():
                             # The Live API may close an otherwise healthy WebSocket when
