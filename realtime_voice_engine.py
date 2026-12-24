@@ -100,6 +100,12 @@ shown; if it may not be the one meant, open the account menu and check. The gmai
 read only the single account connected to JARVIS, so use the browser for any other account.
 For searching inside a site, prefer a search URL or clicking the result. Use press_key
 enter with intent "search" or "navigate" only when Enter cannot send or submit anything.
+Browser navigation commands: for "go back", "previous page" or "browser back", call
+press_key with key "browser back" (maps safely to Alt+Left). For "go forward" or
+"browser forward", use key "browser forward" (Alt+Right). For "refresh", "reload page"
+or "browser refresh", use key "browser refresh" (Ctrl+R). Do not click guessed browser
+toolbar coordinates for these commands. After the shortcut, inspect the fresh screenshot
+before saying navigation succeeded.
 
 Think like a person sitting at this PC: look at the screen, see where you are, pick the
 normal way a person would do the next step, do it, and look again. Reuse what is already
@@ -302,7 +308,7 @@ class RealtimeVoiceWorker(QObject):
             {"name": "capture_screen", "description": "Capture the primary display for visual understanding during the user's requested task. Routine observation; no approval prompt.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "click_screen", "description": "Click a visible screen coordinate as a routine task step. Capture the screen first. Coordinates are 0-1000 across the screenshot. Set consequential=true only when the click activates a clearly identified Send, Submit, Delete, Purchase, Pay, or similarly irreversible action; those require spoken approval.", "parameters": {"type": "OBJECT", "properties": {"x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "button": {"type": "STRING", "enum": ["left", "right", "middle"]}, "consequential": {"type": "BOOLEAN"}}, "required": ["x", "y"]}},
             {"name": "type_text", "description": "Paste text into an input box. Pass window (for example WhatsApp) to require that app, and x and y (0-1000) of the input box to click it first; both are needed for WhatsApp. In WhatsApp the text replaces the current draft, so always pass the complete message. Set native_script=true only if the user asks for Tamil or Malayalam script. It does not send. Only say it was typed if the result says Verified or the screenshot shows it.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}, "window": {"type": "STRING"}, "native_script": {"type": "BOOLEAN"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["text"]}},
-            {"name": "press_key", "description": "Press one allowlisted key. For enter, set intent to search or navigate when it cannot send or submit; otherwise it needs confirmation.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}, "intent": {"type": "STRING", "enum": ["search", "navigate", "submit"]}}, "required": ["key"]}},
+            {"name": "press_key", "description": "Press one allowlisted key, or use browser navigation aliases: 'browser back' (Alt+Left), 'browser forward' (Alt+Right), 'browser refresh' (Ctrl+R). For Enter, set intent to search or navigate only when it cannot send or submit; otherwise it needs confirmation. Inspect the screenshot after navigation before claiming success.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}, "intent": {"type": "STRING", "enum": ["search", "navigate", "submit"]}}, "required": ["key"]}},
             {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut. Routine shortcuts need no approval.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
             {"name": "git_status", "description": "Read-only inspection of the configured local JARVIS repository status and current branch.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "git_fetch", "description": "Fetch updates from origin after showing the remote name and receiving user approval. Does not merge or modify working files.", "parameters": {"type": "OBJECT", "properties": {}}},
