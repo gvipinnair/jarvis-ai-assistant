@@ -11,7 +11,10 @@ A Windows desktop personal assistant built around Gemini Live speech-to-speech, 
 - Local SQLite memory for user-approved facts and recent conversation context.
 - Local reminders with timezone-aware due times and proactive spoken alerts while JARVIS is awake and idle.
 - Google Search grounding for current news, weather, sports, prices, and other time-sensitive research. Read-only search does not require desktop permission.
-- Allowlisted app launching and web navigation without a confirmation prompt.
+- Installed-app lookup with official-website fallback for common services (including Instagram), and Google Search fallback for unknown app names.
+- Windows sign-in startup registration (disable with `JARVIS_AUTO_START=0`).
+- Five minutes of inactivity returns the voice session to local wake-word standby; the listener stays running. Saying “Jarvis, sleep” hides the reactor without stopping the listener.
+- General coding workflow through the desktop editor: create/edit supported language and configuration files in the requested location, then verify the saved result.
 - Screenshots, clicking, typing and navigation run without prompts; each action is followed by a screenshot so JARVIS can check the result.
 - Spoken confirmation (English, Malayalam or Tamil) is required for consequential clicks, Enter where it may send or execute, typing into a terminal, forgetting a memory, Git writes, code patches and rollback.
 - Retry and action limits stop runaway loops; dropped Gemini sessions reconnect.
@@ -53,7 +56,7 @@ Use Python 3.12 and PowerShell.
 - JARVIS_MIC_DEVICE: tested microphone device index, default 1.
 - JARVIS_SPEAKER_DEVICE: tested speaker device index, default 3.
 - JARVIS_WAKE_THRESHOLD: local wake-word threshold, default 0.45.
-- JARVIS_IDLE_SLEEP_SECONDS: inactivity timeout, default 300 seconds.
+- JARVIS_IDLE_SLEEP_SECONDS: inactivity timeout before returning to local wake-word standby, default 300 seconds. It does not stop the wake-word listener.
 
 ## Local data and privacy
 
@@ -86,4 +89,5 @@ GitHub Actions runs Python 3.12 syntax checks and core tests on the full-autonom
 - The Gmail API reads only the one connected account; other accounts are read through the browser.
 - WhatsApp conversation reading and navigation are not yet implemented.
 - Proactive reminders are delivered while JARVIS is awake and idle; a Windows background notification service is planned.
+- Website fallback, coding workflows, and visual control still depend on the model correctly interpreting the current screenshot; always verify consequential actions.
 - Windows microphone, speaker, screen capture, and app launching must be validated on the target PC.
