@@ -14,6 +14,7 @@ import webbrowser
 from pathlib import Path
 
 import app_launcher
+import browser
 from urllib.parse import urlparse
 from typing import Callable, Iterable
 
@@ -35,6 +36,7 @@ WINDOW_TITLES = {
     "edge": "Edge", "microsoft edge": "Edge",
     "notepad": "Notepad", "calculator": "Calculator", "whatsapp": "WhatsApp",
     "vscode": "Visual Studio Code", "visual studio code": "Visual Studio Code",
+    "youtube": "YouTube",
 }
 
 
@@ -132,9 +134,11 @@ class ScreenController:
         import io
 
         screenshot = pyautogui.screenshot().convert("RGB")
-        screenshot.thumbnail((1920, 1920))
+        # Smaller frames are lighter on the live session; clicks use 0-1000 anyway.
+        size = int(os.getenv("JARVIS_SCREEN_SIZE", "1440"))
+        screenshot.thumbnail((size, size))
         output = io.BytesIO()
-        screenshot.save(output, format="JPEG", quality=85)
+        screenshot.save(output, format="JPEG", quality=80)
         self._has_capture = True
         return output.getvalue()
 
@@ -345,20 +349,62 @@ class ScreenController:
 
     @staticmethod
     def _focus_window(title: str) -> bool:
-        """Bring an already open window forward instead of launching another."""
+        """Bring an already open window forward; True only if it really came forward."""
         if os.name != "nt":
             return False
         try:
+            import ctypes
             import pyautogui
-            for window in pyautogui.getWindowsWithTitle(title):
+            user32 = ctypes.windll.user32
+            windows = pyautogui.getWindowsWithTitle(title)
+        except Exception:
+            return False
+        for window in windows:
+            try:
                 if window.isMinimized:
                     window.restore()
-                window.activate()
-                return True
-        except Exception:
-            # Windows can refuse focus changes; fall back to launching.
-            return False
+                # Windows ignores focus requests from background programs unless
+                # a key is down, so hold Alt while asking.
+                user32.keybd_event(0x12, 0, 0, 0)
+                try:
+                    user32.SetForegroundWindow(window._hWnd)
+                finally:
+                    user32.keybd_event(0x12, 0, 2, 0)
+                time.sleep(0.2)
+                if title.lower() not in ScreenController.foreground_window_title().lower():
+                    window.minimize()
+                    window.restore()
+                    time.sleep(0.3)
+                if title.lower() in ScreenController.foreground_window_title().lower():
+                    return True
+            except Exception:
+                continue
         return False
+
+    def play_url(self, url: str) -> bool:
+        """Show a video in the YouTube tab already open, else in a new tab."""
+        self._focus_window("YouTube")
+        title = self.foreground_window_title()
+        if "youtube" not in title.lower() or not self._matches(title, ("chrome", "edge")):
+            return browser.open_tab(url)
+        pyautogui, _, _, pyperclip = self._desktop_modules()
+        previous = None
+        try:
+            previous = pyperclip.paste()
+        except Exception:
+            pass
+        try:
+            pyperclip.copy(url)
+            pyautogui.hotkey("ctrl", "l")
+            time.sleep(0.2)
+            pyautogui.hotkey("ctrl", "v")
+            time.sleep(0.3)
+            pyautogui.press("enter")
+            time.sleep(0.3)
+        finally:
+            if previous is not None:
+                pyperclip.copy(previous)
+        return True
 
     def open_app(self, app: str) -> str:
         """Open a common application directly, or any other one from the Start menu."""
@@ -383,6 +429,10 @@ class ScreenController:
             if os.name != "nt" or not webbrowser.open("whatsapp://", new=1):
                 raise ScreenControlError("WhatsApp could not be opened through its registered Windows app link.")
             return "Opened WhatsApp."
+        if name == "youtube":
+            if not browser.open_tab("https://www.youtube.com"):
+                raise ScreenControlError("Windows could not open YouTube.")
+            return "Opened YouTube in a new tab."
         executable = commands.get(name)
         if not executable:
             return app_launcher.launch(name)
@@ -427,7 +477,7 @@ class ScreenController:
             raise ValueError("Only complete HTTP or HTTPS URLs without embedded credentials can be opened.")
         if len(value) > 2048 or any(ord(ch) < 32 for ch in value):
             raise ValueError("URL is invalid or too long.")
-        if not webbrowser.open(value, new=2):
+        if not browser.open_tab(value):
             raise ScreenControlError("Windows could not open the requested URL.")
         return f"Opened {parsed.hostname}."
 

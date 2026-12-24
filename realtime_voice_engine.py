@@ -101,9 +101,25 @@ read only the single account connected to JARVIS, so use the browser for any oth
 For searching inside a site, prefer a search URL or clicking the result. Use press_key
 enter with intent "search" or "navigate" only when Enter cannot send or submit anything.
 
-For a WhatsApp message: open_app whatsapp, search and click the chat, check the chat name
-in the screenshot, then type_text with window="WhatsApp" and the message box coordinates.
-If the user only asked to type it, stop there and say it is not sent yet.
+Think like a person sitting at this PC: look at the screen, see where you are, pick the
+normal way a person would do the next step, do it, and look again. Reuse what is already
+open. These are habits, not fixed scripts, so apply the same sense to any app or website:
+- Go to a website: open_url, which opens a new tab. By hand: ctrl+t, type the address,
+  enter with intent navigate. Open the new tab first so the current page is not lost.
+- In the browser: ctrl+l address bar, ctrl+w close tab, ctrl+tab other tab, alt+left back,
+  ctrl+f find, f5 reload. To follow something on the page, click it; it stays in the tab.
+- On YouTube, bring it forward with open_app youtube if needed. "Next song" is shift+n.
+  "Second one" or "that suggestion" means click that item in the list on the screen, in
+  the same tab. Use play_youtube only when the user names what to play.
+- If a shortcut or click did nothing, the wrong window may be in front: switch to the
+  right one with open_app, look again, then retry another way.
+
+Messaging someone, for example "drop a message to Sultan": if the user did not say what
+to write, ask only that. Then open_app whatsapp, look, type the name into the search box
+with type_text (window WhatsApp with its x and y), look, click the matching chat, check the
+name at the top, type_text the message into the message box, then send_whatsapp_message.
+If several people match the name, ask which one. When asking to confirm, say who it goes
+to and what it says. If the user only asked to type it, stop and say it is not sent yet.
 
 Dictation: when the user speaks Tamil or Malayalam and wants it typed, write their words in
 English letters (Tanglish or Manglish), for example "naan unga kitta nalaiku pesuren".
@@ -123,7 +139,7 @@ Never ask the user for step-by-step directions. Choose sensible defaults (the mo
 version, the obvious app) instead of asking, and ask only if you truly cannot continue.
 "Play <song>" means call play_youtube at once, always on YouTube, then check the
 screenshot; if it is paused or an ad offers Skip, press or click it. Use press_key with
-playpause, nexttrack, volumeup, volumedown or volumemute to control playback.
+playpause, volumeup, volumedown or volumemute to control playback.
 
 Never say you lack permission or cannot do something without trying your tools first.
 open_app opens any installed application. If a tool really fails, say the actual reason.
@@ -182,6 +198,10 @@ class RealtimeVoiceWorker(QObject):
         self._gate = ConfirmationGate()
         self._budget = ActionBudget()
         self._resume_handle = None
+        self._task = []  # what the user asked in the turn still being worked on
+        self._drops = 0
+        self._resumed = 0
+        self._previous_model = ""
         self._recent_errors = deque(maxlen=10)
 
     def stop(self):
@@ -337,7 +357,7 @@ class RealtimeVoiceWorker(QObject):
                 done = await asyncio.to_thread(task_store.complete_reminder, int(arguments["reminder_id"]))
                 return "Reminder marked complete." if done else "Reminder not found or already completed."
             if function_name == "play_youtube":
-                return await asyncio.to_thread(youtube.play, str(arguments["query"]))
+                return await asyncio.to_thread(youtube.play, str(arguments["query"]), screen_tools.play_url)
             if function_name == "open_app":
                 return await asyncio.to_thread(screen_tools.open_app, str(arguments["app"]))
             if function_name == "open_url":
@@ -536,7 +556,9 @@ class RealtimeVoiceWorker(QObject):
                         async def send_microphone():
                             while not self._stop_event.is_set():
                                 packet = await mic_queue.get()
-                                if self._active.is_set():
+                                # Input sent during a tool call can make 2.5 close with 1011.
+                                busy = "2.5" in self.model and bool(tool_tasks)
+                                if self._active.is_set() and not busy:
                                     async with send_lock:
                                         await session.send_realtime_input(audio=packet)
 
@@ -601,6 +623,10 @@ class RealtimeVoiceWorker(QObject):
                                             self._gate.heard(incoming.text)
                                             print(f"[JARVIS] Heard: {transcript}")
                                             self.transcript_ready.emit(transcript)
+                                            if not user_turn_buffer:
+                                                self._task.clear()
+                                                self._resumed = 0
+                                            self._task.append(transcript)
                                             user_turn_buffer.append(transcript)
                                             self._last_activity = time.monotonic()
                                             self.status_changed.emit("THINKING")
@@ -629,6 +655,8 @@ class RealtimeVoiceWorker(QObject):
                                         assistant_turn_buffer.append(outgoing.text.strip())
                                     if getattr(content, "turn_complete", False):
                                         self._gate.turn_complete()
+                                        if not tool_tasks:
+                                            self._task.clear()
                                         if user_turn_buffer:
                                             await asyncio.to_thread(memory_store.log_turn, "user", " ".join(user_turn_buffer))
                                             user_turn_buffer.clear()
@@ -759,6 +787,16 @@ class RealtimeVoiceWorker(QObject):
                                 await asyncio.sleep(0.1)
                             raise _StopRequested()
 
+                        if self._task and self._resumed < 2 and self._active.is_set():
+                            # Carry on with the interrupted job, at most twice.
+                            unfinished = " ".join(self._task)
+                            self._resumed += 1
+                            await show_screen(session)
+                            await session.send_realtime_input(text=(
+                                "The connection dropped while you were working on this request: "
+                                f"{unfinished!r}. Look at the screenshot and continue from where it is. "
+                                "Do not repeat steps that are already done."))
+
                         tasks = [
                             asyncio.create_task(capture_microphone()),
                             asyncio.create_task(send_microphone()),
@@ -781,6 +819,16 @@ class RealtimeVoiceWorker(QObject):
                 except Exception as exc:
                     if self._stop_event.is_set():
                         break
+                    if "1011" in str(exc):
+                        self._drops += 1
+                        fallback = os.getenv("JARVIS_FALLBACK_MODEL", "gemini-3.8-live").strip()
+                        if self._drops >= 2 and fallback and fallback != self.model and not self._previous_model:
+                            print(f"[JARVIS] {self.model} keeps failing; switching to {fallback}.")
+                            self._previous_model, self.model = self.model, fallback
+                            self._resume_handle, failures = None, 0
+                    elif not connected and self._previous_model:
+                        print(f"[JARVIS] {self.model} is not available; going back to {self._previous_model}.")
+                        self.model, self._previous_model = self._previous_model, ""
                     if time.monotonic() - started > 60:
                         failures = 0
                     failures += 1
