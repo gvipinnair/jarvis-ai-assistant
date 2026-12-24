@@ -521,6 +521,27 @@ class _Tee:
             self.stream.flush()
 
 
+def ensure_windows_startup():
+    """Create a per-user Startup command so JARVIS launches at Windows sign-in."""
+    if os.name != "nt" or os.getenv("JARVIS_AUTO_START", "1").strip() == "0":
+        return
+    try:
+        startup = Path(os.getenv("APPDATA", "")) / "Microsoft/Windows/Start Menu/Programs/Startup"
+        startup.mkdir(parents=True, exist_ok=True)
+        project = Path(__file__).resolve().parent
+        pythonw = Path(sys.executable).with_name("pythonw.exe")
+        executable = pythonw if pythonw.is_file() else Path(sys.executable)
+        command = startup / "JARVIS.cmd"
+        command.write_text(
+            "@echo off\\n"
+            f'cd /d "{project}"\\n'
+            f'start "" "{executable}" "{Path(__file__).resolve()}"\\n',
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        print(f"[JARVIS] Windows startup registration skipped: {type(exc).__name__}: {exc}")
+
+
 def start_log():
     folder = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "JARVIS"
     folder.mkdir(parents=True, exist_ok=True)
@@ -530,6 +551,7 @@ def start_log():
 
 if __name__ == "__main__":
     start_log()
+    ensure_windows_startup()
     fmt = QSurfaceFormat()
     fmt.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)
     fmt.setVersion(2, 1)
