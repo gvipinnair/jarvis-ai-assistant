@@ -19,6 +19,25 @@ class BrowserTests(unittest.TestCase):
             self.assertTrue(browser.open_tab("https://example.com"))
         opened.assert_called_once()
 
+    def test_missing_instagram_app_opens_official_website(self):
+        controller = ScreenController()
+        with mock.patch("app_launcher.launch", side_effect=ValueError("not installed")), \
+                mock.patch.object(browser, "open_tab", return_value=True) as opened, \
+                mock.patch.object(controller, "show_browser") as show:
+            result = controller.open_app("Instagram")
+        self.assertIn("website", result)
+        opened.assert_called_once_with("https://www.instagram.com/")
+        show.assert_called_once()
+
+    def test_unknown_app_searches_web_when_not_installed(self):
+        controller = ScreenController()
+        with mock.patch("app_launcher.launch", side_effect=ValueError("not installed")), \
+                mock.patch.object(browser, "open_tab", return_value=True) as opened, \
+                mock.patch.object(controller, "show_browser"):
+            result = controller.open_app("SomeNewService")
+        self.assertIn("searched", result)
+        self.assertIn("SomeNewService", opened.call_args.args[0])
+
     def play(self, title):
         desktop = mock.MagicMock()
         controller = ScreenController()
