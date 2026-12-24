@@ -375,6 +375,7 @@ class RealtimeVoiceWorker(QObject):
             return result
 
         async def execute_tool(function_name, arguments, live_session):
+            nonlocal wake_detected_at
             action_level = autonomy_policy.level_for(function_name)
             if action_level is ActionLevel.BLOCKED:
                 raise PermissionError(f"Action is not enabled by JARVIS policy: {function_name}")
