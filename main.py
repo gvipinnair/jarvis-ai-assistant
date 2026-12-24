@@ -146,6 +146,13 @@ class ArcReactor(QOpenGLWidget):
 
     def set_state(self, value):
         value = str(value or "").lower()
+        if "user_sleep" in value:
+            self.state = "standby"
+            self.hide()
+            return
+        if any(word in value for word in ("listening", "wake word detected", "online")) and not self.isVisible():
+            self.show()
+            self.setWindowOpacity(1.0)
         if "think" in value or "process" in value:
             self.state = "thinking"
         elif "speak" in value:
