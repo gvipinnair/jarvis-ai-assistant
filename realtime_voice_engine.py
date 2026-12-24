@@ -149,6 +149,8 @@ or two sentences, then make small edit_project_file or create_project_file chang
 run_project_checks with run_tests true. Roll back if checks fail. When the user wants it on
 GitHub, call publish_changes once. A restart is needed before a change takes effect.
 
+If the user explicitly says "Jarvis, sleep" or asks you to sleep, call sleep_jarvis. Do not call it merely because the user pauses or after five minutes; inactivity should leave the local wake-word listener in standby with the reactor visible.
+
 Work like a capable human assistant: one short request means do the whole job yourself.
 Never ask the user for step-by-step directions. Choose sensible defaults (the most popular
 version, the obvious app) instead of asking, and ask only if you truly cannot continue.
@@ -324,6 +326,7 @@ class RealtimeVoiceWorker(QObject):
             {"name": "get_due_reminders", "description": "Get local reminders whose due time has arrived. Read-only; no permission needed.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "complete_reminder", "description": "Mark a reminder complete when the user asks.", "parameters": {"type": "OBJECT", "properties": {"reminder_id": {"type": "INTEGER"}}, "required": ["reminder_id"]}},
             {"name": "play_youtube", "description": "Play a song or video on YouTube in one step. Use for any request to play music or video.", "parameters": {"type": "OBJECT", "properties": {"query": {"type": "STRING", "description": "Song or video, with artist or film if known"}}, "required": ["query"]}},
+            {"name": "sleep_jarvis", "description": "Hide the floating Arc Reactor and enter wake-word standby when the user explicitly says JARVIS sleep. The local wake-word listener remains active; do not stop the voice engine.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "open_app", "description": "Open or switch to any application installed on this PC, for example Telegram, Spotify, Excel or Settings. Always try this before saying something cannot be opened.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
             {"name": "window_control", "description": "Minimize, maximize, restore down or close a window. Without app it acts on the window in front. Never click the title bar buttons instead.", "parameters": {"type": "OBJECT", "properties": {"action": {"type": "STRING", "enum": ["minimize", "maximize", "restore", "close"]}, "app": {"type": "STRING"}}, "required": ["action"]}},
             {"name": "close_app", "description": "Close one application by name, for example WhatsApp. Only that app is closed. Always use this to close an app, never a shortcut.", "parameters": {"type": "OBJECT", "properties": {"app": {"type": "STRING"}}, "required": ["app"]}},
@@ -404,6 +407,9 @@ class RealtimeVoiceWorker(QObject):
                 return "Reminder marked complete." if done else "Reminder not found or already completed."
             if function_name == "play_youtube":
                 return await asyncio.to_thread(youtube.play, str(arguments["query"]), screen_tools.play_url)
+            if function_name == "sleep_jarvis":
+                self.status_changed.emit("USER_SLEEP")
+                return "Arc Reactor hidden. Local wake-word listening remains active."
             if function_name == "open_app":
                 return await asyncio.to_thread(screen_tools.open_app, str(arguments["app"]))
             if function_name == "window_control":
