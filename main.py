@@ -47,6 +47,7 @@ class ArcReactor(QOpenGLWidget):
         self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
 
         self.state = "standby"
+        self.user_sleep_hidden = False
         self.phase = 0.0
         self.clock = 0.0
         self.color = [1.0, 0.16, 0.05]
@@ -147,10 +148,16 @@ class ArcReactor(QOpenGLWidget):
     def set_state(self, value):
         value = str(value or "").lower()
         if "user_sleep" in value:
+            self.user_sleep_hidden = True
             self.state = "standby"
             self.hide()
             return
-        if any(word in value for word in ("listening", "wake word detected", "online")) and not self.isVisible():
+        if "wake_word_detected" in value:
+            self.user_sleep_hidden = False
+            if not self.isVisible():
+                self.show()
+                self.setWindowOpacity(1.0)
+        elif not self.user_sleep_hidden and any(word in value for word in ("listening", "wake word detected", "online")) and not self.isVisible():
             self.show()
             self.setWindowOpacity(1.0)
         if "think" in value or "process" in value:
