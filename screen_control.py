@@ -295,6 +295,7 @@ class ScreenController:
         allowed = {
             "enter", "tab", "esc", "escape", "space", "backspace", "delete",
             "up", "down", "left", "right", "home", "end", "pageup", "pagedown",
+            "playpause", "nexttrack", "prevtrack", "volumeup", "volumedown", "volumemute",
         }
         normalized = str(key).strip().lower()
         if normalized not in allowed:
