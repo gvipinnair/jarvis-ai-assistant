@@ -36,6 +36,7 @@ class AutonomyPolicy:
         "confirm_pending_action": ActionLevel.ROUTINE,
         "create_reminder": ActionLevel.ROUTINE,
         "complete_reminder": ActionLevel.ROUTINE,
+        "sleep_jarvis": ActionLevel.ROUTINE,
         "open_app": ActionLevel.ROUTINE,
         "close_app": ActionLevel.ROUTINE,
         "window_control": ActionLevel.ROUTINE,
