@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - feature/full-autonomy-core
+      - fix/human-screen-control
   pull_request:
     branches:
       - feature/gemini-live
