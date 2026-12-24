@@ -154,6 +154,7 @@ class ArcReactor(QOpenGLWidget):
             return
         if "wake_word_detected" in value:
             self.user_sleep_hidden = False
+            self.state = "listening"
             if not self.isVisible():
                 self.show()
                 self.setWindowOpacity(1.0)
