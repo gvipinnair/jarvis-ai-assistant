@@ -202,6 +202,8 @@ class RealtimeVoiceWorker(QObject):
         self._drops = 0
         self._resumed = 0
         self._previous_model = ""
+        self._quota_hits = 0
+        self._no_fallback = False
         self._recent_errors = deque(maxlen=10)
 
     def stop(self):
@@ -819,10 +821,34 @@ class RealtimeVoiceWorker(QObject):
                 except Exception as exc:
                     if self._stop_event.is_set():
                         break
+                    if time.monotonic() - started > 60:
+                        self._quota_hits = 0
+                    # Google reports a used-up quota under the same 1011 code.
+                    if "exceeded your current quota" in str(exc) or "RESOURCE_EXHAUSTED" in str(exc):
+                        self._resume_handle = None
+                        if self._previous_model:
+                            print(f"[JARVIS] No quota left for {self.model}; going back to {self._previous_model}.")
+                            self.model, self._previous_model = self._previous_model, ""
+                            self._no_fallback, failures = True, 0
+                            continue
+                        self._quota_hits += 1
+                        if self._quota_hits >= 3:
+                            raise RuntimeError(
+                                f"Google says your API key has no quota left for {self.model}. Check "
+                                "https://ai.dev/rate-limit, then wait for the reset, enable billing, "
+                                "or set another GEMINI_LIVE_MODEL in .env.") from exc
+                        print(f"[JARVIS] Over the Gemini quota for {self.model}. Trying again in 60 seconds.")
+                        self.status_changed.emit("QUOTA LIMIT · WAITING")
+                        for _ in range(600):
+                            if self._stop_event.is_set():
+                                break
+                            await asyncio.sleep(0.1)
+                        continue
                     if "1011" in str(exc):
                         self._drops += 1
                         fallback = os.getenv("JARVIS_FALLBACK_MODEL", "gemini-3.8-live").strip()
-                        if self._drops >= 2 and fallback and fallback != self.model and not self._previous_model:
+                        if (self._drops >= 2 and fallback and fallback != self.model
+                                and not self._previous_model and not self._no_fallback):
                             print(f"[JARVIS] {self.model} keeps failing; switching to {fallback}.")
                             self._previous_model, self.model = self.model, fallback
                             self._resume_handle, failures = None, 0
