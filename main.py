@@ -540,5 +540,10 @@ if __name__ == "__main__":
     # Ctrl+C closes JARVIS cleanly instead of breaking a frame halfway through drawing.
     signal.signal(signal.SIGINT, lambda *_: QTimer.singleShot(0, reactor.close))
     # Give OpenGL a moment to draw the first frame before breaking it into pieces.
-    QTimer.singleShot(400, lambda: reactor.play_intro(reactor.start_listener))
+    def boot():
+        # Connect while the lasers are still drawing, so JARVIS is ready sooner.
+        reactor.play_intro(lambda: None)
+        reactor.start_listener()
+
+    QTimer.singleShot(400, boot)
     sys.exit(app.exec())

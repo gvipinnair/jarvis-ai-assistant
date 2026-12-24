@@ -405,12 +405,12 @@ class RealtimeVoiceWorker(QObject):
             return f"Unknown tool: {function_name}"
 
         def build_config():
-            return {
+            config = {
                 "response_modalities": ["AUDIO"],
                 "system_instruction": SYSTEM_INSTRUCTIONS + "\n\nLOCAL TIME: " + time.strftime("%Y-%m-%d %H:%M:%S %Z %z", time.localtime()) + "\n\nPRIVATE LOCAL CONTEXT:\n" + memory_store.prompt_context(),
                 "speech_config": {"voice_config": {"prebuilt_voice_config": {"voice_name": self.voice}}},
                 # Wait through short pauses so dictation is not cut into pieces.
-                "realtime_input_config": {"automatic_activity_detection": {"silence_duration_ms": 1200}},
+                "realtime_input_config": {"automatic_activity_detection": {"silence_duration_ms": int(os.getenv("JARVIS_SILENCE_MS", "700"))}},
                 "input_audio_transcription": {},
                 "output_audio_transcription": {},
                 # Keeps long conversations alive across connection limits.
@@ -418,6 +418,10 @@ class RealtimeVoiceWorker(QObject):
                 "context_window_compression": {"sliding_window": {}},
                 "tools": [{"function_declarations": function_declarations}, {"google_search": {}}],
             }
+            if "2.5" in self.model:
+                # Skip silent "thinking" before speaking; raise this for harder tasks.
+                config["thinking_config"] = {"thinking_budget": int(os.getenv("JARVIS_THINKING_BUDGET", "0"))}
+            return config
 
         try:
             self._stage = "loading wake-word model"
@@ -480,6 +484,8 @@ class RealtimeVoiceWorker(QObject):
                         else:
                             self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
 
+                        near_miss = [0.0]
+
                         async def capture_microphone():
                             nonlocal wake_detected_at, first_gemini_audio
                             while not self._stop_event.is_set():
@@ -497,7 +503,11 @@ class RealtimeVoiceWorker(QObject):
                                         np.frombuffer(pcm, dtype=np.int16),
                                     )
                                     score = max(prediction.values()) if prediction else 0.0
-                                    if score >= float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.45")):
+                                    threshold = float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.45"))
+                                    if 0.15 <= score < threshold and time.monotonic() - near_miss[0] > 1.0:
+                                        near_miss[0] = time.monotonic()
+                                        print(f"[JARVIS] Almost heard Hey Jarvis (score={score:.3f}, needs {threshold}).")
+                                    if score >= threshold:
                                         wake_detected_at = time.monotonic()
                                         first_gemini_audio = False
                                         print(f"[JARVIS] Wake word detected (score={score:.3f}).")
