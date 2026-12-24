@@ -154,6 +154,10 @@ class ScreenController:
                 {"x": int(x), "y": int(y), "button": button},
             )
         pyautogui, _, _, _ = self._desktop_modules()
+        if int(x) >= 900 and int(y) <= 50 and self._matches(self.foreground_window_title(), TERMINAL_WINDOWS):
+            raise ScreenControlError(
+                "Not clicked: that is the terminal's title bar and closing it stops JARVIS. Use window_control."
+            )
         current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
         print(f"[JARVIS] Click ({x},{y})/1000 -> desktop ({mapped_x},{mapped_y})")
@@ -287,6 +291,27 @@ class ScreenController:
             if previous is not None:
                 pyperclip.copy(previous)
         return f"Searched WhatsApp for {name!r}. Click the matching chat in the screenshot."
+
+    def window_control(self, action: str, app: str | None = None) -> str:
+        """Minimize, maximize, restore or close a window without aiming at its buttons."""
+        action = str(action).strip().lower()
+        if action not in {"minimize", "maximize", "restore", "close"}:
+            raise ValueError("Use minimize, maximize, restore or close.")
+        if app and action == "close":
+            return self.close_app(app)
+        pyautogui, _, _, _ = self._desktop_modules()
+        if app:
+            wanted = WINDOW_TITLES.get(" ".join(app.lower().split()), app)
+            if not self._focus_window(wanted):
+                raise ScreenControlError(f"No open {app} window could be brought forward.")
+        window = pyautogui.getActiveWindow()
+        if window is None:
+            raise ScreenControlError("No window is in front.")
+        title = window.title
+        if action == "close" and (title.strip().lower() == "jarvis" or self._matches(title, TERMINAL_WINDOWS)):
+            raise ScreenControlError("Not closed: that is the terminal or JARVIS itself.")
+        getattr(window, action)()
+        return f"Sent {action} to the window {title!r}."
 
     def close_app(self, app: str) -> str:
         """Close one application's windows, never a terminal or JARVIS itself."""
@@ -437,12 +462,22 @@ class ScreenController:
                 continue
         return False
 
+    def show_browser(self) -> None:
+        """A new tab is no use behind other windows, so bring the browser forward."""
+        if os.name != "nt":
+            return
+        time.sleep(1.0)
+        if not self._matches(self.foreground_window_title(), ("chrome", "edge", "firefox")):
+            self._focus_window("Google Chrome")
+
     def play_url(self, url: str) -> bool:
         """Show a video in the YouTube tab already open, else in a new tab."""
         self._focus_window("YouTube")
         title = self.foreground_window_title()
         if "youtube" not in title.lower() or not self._matches(title, ("chrome", "edge")):
-            return browser.open_tab(url)
+            opened = browser.open_tab(url)
+            self.show_browser()
+            return opened
         pyautogui, _, _, pyperclip = self._desktop_modules()
         previous = None
         try:
@@ -535,6 +570,7 @@ class ScreenController:
             raise ValueError("URL is invalid or too long.")
         if not browser.open_tab(value):
             raise ScreenControlError("Windows could not open the requested URL.")
+        self.show_browser()
         return f"Opened {parsed.hostname}."
 
     def scroll(self, direction: str, amount: int = 3, x: int | None = None, y: int | None = None) -> None:

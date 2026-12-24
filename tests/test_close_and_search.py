@@ -48,5 +48,20 @@ class CloseAndSearchTests(unittest.TestCase):
         desktop.click.assert_not_called()
 
 
+class WindowControlTests(unittest.TestCase):
+    def test_minimizes_but_never_closes_the_terminal(self):
+        desktop = mock.MagicMock()
+        desktop.getActiveWindow.return_value.title = "Windows PowerShell"
+        screen = controller(desktop, "Windows PowerShell")
+        screen.window_control("minimize")
+        desktop.getActiveWindow.return_value.minimize.assert_called_once()
+        with self.assertRaises(ScreenControlError):
+            screen.window_control("close")
+        with self.assertRaises(ScreenControlError):
+            screen.click(981, 23)
+        desktop.getActiveWindow.return_value.close.assert_not_called()
+        desktop.click.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()
