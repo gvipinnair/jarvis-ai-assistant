@@ -15,7 +15,7 @@ from pathlib import Path
 
 import app_launcher
 import browser
-from urllib.parse import urlparse
+from urllib.parse import quote_plus, urlparse
 from typing import Callable, Iterable
 
 
@@ -526,7 +526,39 @@ class ScreenController:
             return "Opened YouTube in a new tab."
         executable = commands.get(name)
         if not executable:
-            return app_launcher.launch(name)
+            try:
+                return app_launcher.launch(name)
+            except (ValueError, FileNotFoundError):
+                # Treat an unavailable app name as a web destination, like a person
+                # would: prefer a known official site, otherwise search the web.
+                websites = {
+                    "instagram": "https://www.instagram.com/",
+                    "facebook": "https://www.facebook.com/",
+                    "gmail": "https://mail.google.com/",
+                    "google": "https://www.google.com/",
+                    "youtube": "https://www.youtube.com/",
+                    "linkedin": "https://www.linkedin.com/",
+                    "x": "https://x.com/",
+                    "twitter": "https://x.com/",
+                    "chatgpt": "https://chatgpt.com/",
+                    "whatsapp": "https://web.whatsapp.com/",
+                    "reddit": "https://www.reddit.com/",
+                    "github": "https://github.com/",
+                    "outlook": "https://outlook.live.com/mail/",
+                    "spotify": "https://open.spotify.com/",
+                    "netflix": "https://www.netflix.com/",
+                }
+                destination = websites.get(name)
+                if destination:
+                    if not browser.open_tab(destination):
+                        raise ScreenControlError(f"Could not open the website for {app}.")
+                    self.show_browser()
+                    return f"{app} is not installed; opened its website in the browser. Check the page and sign in if needed."
+                search_url = "https://www.google.com/search?q=" + quote_plus(str(app).strip())
+                if not browser.open_tab(search_url):
+                    raise ScreenControlError(f"{app} was not found as an installed app and the browser could not be opened.")
+                self.show_browser()
+                return f"{app} was not found as an installed app; searched for it in the browser. Inspect the results and choose the official site."
 
         resolved = shutil.which(executable)
         if not resolved and os.name == "nt" and name in {"chrome", "google chrome"}:
