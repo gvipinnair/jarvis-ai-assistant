@@ -23,6 +23,7 @@ ApprovalCallback = Callable[[str, dict], bool]
 
 # Model image coordinates are normalized to this range, whatever the resolution.
 COORDINATE_MAX = 1000
+SCREEN_CAPTURE_MAX_AGE_SECONDS = 30
 # Tamil and Malayalam script blocks.
 NATIVE_SCRIPT = re.compile("[\u0b80-\u0bff\u0d00-\u0d7f]")
 TERMINAL_WINDOWS = ("terminal", "powershell", "command prompt", "cmd.exe", "git bash")
@@ -50,6 +51,7 @@ class ScreenController:
     def __init__(self, approval_callback: ApprovalCallback | None = None):
         self._approval_callback = approval_callback
         self._has_capture = False
+        self._capture_at: float | None = None
 
     @staticmethod
     def _enable_windows_dpi_awareness() -> None:
@@ -73,8 +75,12 @@ class ScreenController:
 
     def _map_coordinates(self, x: int, y: int, width: int, height: int) -> tuple[int, int]:
         """Map 0-1000 image coordinates onto the current desktop."""
-        if not self._has_capture:
-            raise ScreenControlError("Capture the screen immediately before clicking or scrolling.")
+        if not self._has_capture or self._capture_at is None:
+            raise ScreenControlError("Capture a fresh screenshot immediately before a coordinate action.")
+        if time.monotonic() - self._capture_at > SCREEN_CAPTURE_MAX_AGE_SECONDS:
+            self._has_capture = False
+            self._capture_at = None
+            raise ScreenControlError("That screenshot is stale. Capture the screen again before acting.")
         if not (0 <= int(x) <= COORDINATE_MAX and 0 <= int(y) <= COORDINATE_MAX):
             raise ValueError(f"Coordinates ({x}, {y}) must be between 0 and {COORDINATE_MAX}.")
         return (
@@ -140,6 +146,7 @@ class ScreenController:
         output = io.BytesIO()
         screenshot.save(output, format="JPEG", quality=80)
         self._has_capture = True
+        self._capture_at = time.monotonic()
         return output.getvalue()
 
     def click(self, x: int, y: int, button: str = "left", consequential: bool = False) -> None:
@@ -160,6 +167,8 @@ class ScreenController:
             )
         current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        self._has_capture = False
+        self._capture_at = None
         print(f"[JARVIS] Click ({x},{y})/1000 -> desktop ({mapped_x},{mapped_y})")
         pyautogui.click(x=mapped_x, y=mapped_y, button=button)
 
@@ -214,6 +223,8 @@ class ScreenController:
         if x is not None:
             current = pyautogui.size()
             mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+            self._has_capture = False
+            self._capture_at = None
             pyautogui.click(x=mapped_x, y=mapped_y)
             time.sleep(0.4)
             if whatsapp:
@@ -350,6 +361,8 @@ class ScreenController:
         self._require_window("WhatsApp")
         current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        self._has_capture = False
+        self._capture_at = None
 
         previous = None
         try:
@@ -670,4 +683,6 @@ class ScreenController:
             raise ValueError("Both x and y coordinates are required together.")
         current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        self._has_capture = False
+        self._capture_at = None
         pyautogui.scroll(clicks, x=mapped_x, y=mapped_y)
