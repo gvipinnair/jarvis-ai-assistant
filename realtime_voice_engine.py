@@ -21,12 +21,12 @@ from jarvis_core.guard import ActionBudget
 import youtube
 
 
-def _prepare_local_ack(output_rate: int) -> bytes | None:
+def _prepare_local_ack(output_rate: int, phrase: str = "Yes Boss, I am listening") -> bytes | None:
     """Create/load a tiny offline Windows SAPI acknowledgement as PCM16 mono."""
     if os.name != "nt":
         return None
     cache_dir = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "JARVIS" / "cache"
-    cache_file = cache_dir / "wake_ack_female.wav"
+    cache_file = cache_dir / ("startup_greeting.wav" if phrase.startswith("Hi Boss") else "wake_ack_female.wav")
     try:
         if not cache_file.exists() or cache_file.stat().st_size < 44:
             cache_dir.mkdir(parents=True, exist_ok=True)
@@ -41,7 +41,7 @@ def _prepare_local_ack(output_rate: int) -> bytes | None:
                 "if(-not $preferred){throw 'No female Windows speech voice is installed'}; "
                 "$s.SelectVoice($preferred.VoiceInfo.Name); "
                 f"$s.SetOutputToWaveFile('{escaped_path}'); "
-                "$s.Speak('Yes Boss, I am listening'); $s.Dispose()"
+                f"$s.Speak('{phrase.replace(chr(39), chr(39) * 2)}'); $s.Dispose()"
             )
             subprocess.run(
                 ["powershell.exe", "-NoProfile", "-NonInteractive",
@@ -574,6 +574,7 @@ class RealtimeVoiceWorker(QObject):
 
             self._stage = "preparing offline wake acknowledgement"
             local_ack_pcm = await asyncio.to_thread(_prepare_local_ack, self.OUTPUT_RATE)
+            startup_greeting_pcm = await asyncio.to_thread(_prepare_local_ack, self.OUTPUT_RATE, "Hi Boss, I am ready")
             if local_ack_pcm:
                 print("[JARVIS] Offline acknowledgement cached and ready.")
             else:
@@ -606,6 +607,12 @@ class RealtimeVoiceWorker(QObject):
                             self.status_changed.emit("LISTENING")
                         else:
                             self.status_changed.emit('STANDBY · SAY "JARVIS"')
+
+                        if startup_greeting_pcm and not self._startup_greeted:
+                            ack_muted.set()
+                            ack_queue.put_nowait(startup_greeting_pcm)
+                            self._startup_greeted = True
+                            print("[JARVIS] Startup greeting queued.")
 
                         near_miss = [0.0]
 
