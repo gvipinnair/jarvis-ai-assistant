@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -25,10 +26,36 @@ class SafetyModuleTests(unittest.TestCase):
     def test_coordinates_are_normalized(self):
         controller = ScreenController()
         controller._has_capture = True
+        controller._capture_at = time.monotonic()
         self.assertEqual(controller._map_coordinates(0, 0, 1920, 1080), (0, 0))
         self.assertEqual(controller._map_coordinates(1000, 1000, 1920, 1080), (1919, 1079))
         with self.assertRaises(ValueError):
             controller._map_coordinates(1001, 0, 1920, 1080)
+
+    def test_stale_screenshot_is_rejected(self):
+        controller = ScreenController()
+        controller._has_capture = True
+        controller._capture_at = time.monotonic() - 31
+        with self.assertRaisesRegex(RuntimeError, "stale"):
+            controller._map_coordinates(500, 500, 1920, 1080)
+        self.assertFalse(controller._has_capture)
+
+    def test_coordinate_click_consumes_its_screenshot(self):
+        class Desktop:
+            def size(self):
+                return type("Size", (), {"width": 1920, "height": 1080})()
+            def click(self, **kwargs):
+                self.clicked = kwargs
+
+        desktop = Desktop()
+        controller = ScreenController()
+        controller._desktop_modules = lambda: (desktop, None, None, None)
+        controller._has_capture = True
+        controller._capture_at = time.monotonic()
+        controller.click(500, 500)
+        self.assertFalse(controller._has_capture)
+        with self.assertRaisesRegex(RuntimeError, "fresh screenshot"):
+            controller.click(500, 500)
 
     def test_self_repair_rejects_environment_files(self):
         with tempfile.TemporaryDirectory() as folder:

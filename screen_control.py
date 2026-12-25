@@ -23,6 +23,7 @@ ApprovalCallback = Callable[[str, dict], bool]
 
 # Model image coordinates are normalized to this range, whatever the resolution.
 COORDINATE_MAX = 1000
+SCREEN_CAPTURE_MAX_AGE_SECONDS = 30
 # Tamil and Malayalam script blocks.
 NATIVE_SCRIPT = re.compile("[\u0b80-\u0bff\u0d00-\u0d7f]")
 TERMINAL_WINDOWS = ("terminal", "powershell", "command prompt", "cmd.exe", "git bash")
@@ -50,6 +51,7 @@ class ScreenController:
     def __init__(self, approval_callback: ApprovalCallback | None = None):
         self._approval_callback = approval_callback
         self._has_capture = False
+        self._capture_at: float | None = None
 
     @staticmethod
     def _enable_windows_dpi_awareness() -> None:
@@ -73,8 +75,12 @@ class ScreenController:
 
     def _map_coordinates(self, x: int, y: int, width: int, height: int) -> tuple[int, int]:
         """Map 0-1000 image coordinates onto the current desktop."""
-        if not self._has_capture:
-            raise ScreenControlError("Capture the screen immediately before clicking or scrolling.")
+        if not self._has_capture or self._capture_at is None:
+            raise ScreenControlError("Capture a fresh screenshot immediately before a coordinate action.")
+        if time.monotonic() - self._capture_at > SCREEN_CAPTURE_MAX_AGE_SECONDS:
+            self._has_capture = False
+            self._capture_at = None
+            raise ScreenControlError("That screenshot is stale. Capture the screen again before acting.")
         if not (0 <= int(x) <= COORDINATE_MAX and 0 <= int(y) <= COORDINATE_MAX):
             raise ValueError(f"Coordinates ({x}, {y}) must be between 0 and {COORDINATE_MAX}.")
         return (
@@ -125,7 +131,7 @@ class ScreenController:
                 "Screen control dependencies are missing. Install requirements.txt."
             ) from exc
         pyautogui.FAILSAFE = True
-        pyautogui.PAUSE = 0.12
+        pyautogui.PAUSE = 0.04
         return pyautogui, mss, Image, pyperclip
 
     def capture_screen(self) -> bytes:
@@ -140,6 +146,7 @@ class ScreenController:
         output = io.BytesIO()
         screenshot.save(output, format="JPEG", quality=80)
         self._has_capture = True
+        self._capture_at = time.monotonic()
         return output.getvalue()
 
     def click(self, x: int, y: int, button: str = "left", consequential: bool = False) -> None:
@@ -160,6 +167,8 @@ class ScreenController:
             )
         current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        self._has_capture = False
+        self._capture_at = None
         print(f"[JARVIS] Click ({x},{y})/1000 -> desktop ({mapped_x},{mapped_y})")
         pyautogui.click(x=mapped_x, y=mapped_y, button=button)
 
@@ -214,6 +223,8 @@ class ScreenController:
         if x is not None:
             current = pyautogui.size()
             mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+            self._has_capture = False
+            self._capture_at = None
             pyautogui.click(x=mapped_x, y=mapped_y)
             time.sleep(0.4)
             if whatsapp:
@@ -283,14 +294,19 @@ class ScreenController:
         except Exception:
             pass
         try:
+            # WhatsApp search is a custom UI field; clipboard read-back can select
+            # the wrong control. Enter the query once, then verify the result list
+            # from the fresh screenshot before opening a chat.
             pyautogui.hotkey("ctrl", "f")
-            time.sleep(0.5)
-            self._paste_verified(pyautogui, pyperclip, name)
-            time.sleep(0.8)
+            time.sleep(0.45)
+            pyperclip.copy(name)
+            self._select_field(pyautogui)
+            pyautogui.hotkey("ctrl", "v")
+            time.sleep(0.9)
         finally:
             if previous is not None:
                 pyperclip.copy(previous)
-        return f"Searched WhatsApp for {name!r}. Click the matching chat in the screenshot."
+        return f"Entered {name!r} in WhatsApp search. Inspect the screenshot and click only the exact matching chat."
 
     def window_control(self, action: str, app: str | None = None) -> str:
         """Minimize, maximize, restore or close a window without aiming at its buttons."""
@@ -345,6 +361,8 @@ class ScreenController:
         self._require_window("WhatsApp")
         current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        self._has_capture = False
+        self._capture_at = None
 
         previous = None
         try:
@@ -616,6 +634,17 @@ class ScreenController:
             raise ScreenControlError(f"Windows could not launch {name}: {exc}") from exc
         return f"Opened {name}."
 
+    def search_web(self, query: str) -> str:
+        """Search the web for a spoken query without guessing a website domain."""
+        value = " ".join(str(query).split())
+        if not value or len(value) > 500 or any(ord(ch) < 32 for ch in value):
+            raise ValueError("Search query must contain 1 to 500 printable characters.")
+        target = "https://www.google.com/search?q=" + quote_plus(value)
+        if not browser.open_tab(target):
+            raise ScreenControlError("The browser could not open the search results.")
+        self.show_browser()
+        return f"Searching the web for {value!r}."
+
     def open_url(self, url: str) -> str:
         """Open a normal web URL; reject executable and non-web URI schemes."""
         value = str(url).strip()
@@ -629,12 +658,23 @@ class ScreenController:
         self.show_browser()
         return f"Opened {parsed.hostname}."
 
-    def scroll(self, direction: str, amount: int = 3, x: int | None = None, y: int | None = None) -> None:
-        """Scroll a small, bounded amount. Scrolling is reversible routine navigation."""
+    def scroll(self, direction: str, amount: int = 5, x: int | None = None,
+               y: int | None = None, speed: str = "normal") -> None:
+        """Scroll once using a bounded slow, normal or fast wheel movement."""
         normalized = str(direction).strip().lower()
         if normalized not in {"up", "down"}:
             raise ValueError("Scroll direction must be up or down.")
-        clicks = max(1, min(int(amount), 10)) * (1 if normalized == "up" else -1)
+        pace = str(speed or "normal").strip().lower()
+        if pace not in {"slow", "normal", "fast"}:
+            raise ValueError("Scroll speed must be slow, normal or fast.")
+        requested = max(1, min(int(amount), 30))
+        if pace == "slow":
+            requested = min(requested, 3)
+        elif pace == "normal":
+            requested = min(requested, 8)
+        else:
+            requested = max(16, requested)
+        clicks = requested * (1 if normalized == "up" else -1)
         pyautogui, _, _, _ = self._desktop_modules()
         if x is None and y is None:
             pyautogui.scroll(clicks)
@@ -643,4 +683,6 @@ class ScreenController:
             raise ValueError("Both x and y coordinates are required together.")
         current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        self._has_capture = False
+        self._capture_at = None
         pyautogui.scroll(clicks, x=mapped_x, y=mapped_y)

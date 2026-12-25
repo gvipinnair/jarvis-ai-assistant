@@ -42,6 +42,7 @@ class AutonomyPolicy:
         "window_control": ActionLevel.ROUTINE,
         "whatsapp_search": ActionLevel.ROUTINE,
         "open_url": ActionLevel.ROUTINE,
+        "search_web": ActionLevel.ROUTINE,
         "scroll_screen": ActionLevel.ROUTINE,
         "capture_screen": ActionLevel.ROUTINE,
         "click_screen": ActionLevel.ROUTINE,
