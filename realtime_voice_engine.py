@@ -366,6 +366,8 @@ class RealtimeVoiceWorker(QObject):
                 function_name, arguments = self._gate.approve_pending()
             else:
                 self._budget.spend(function_name, arguments)
+            if function_name in desktop_actions:
+                self.status_changed.emit("ACTION")
             try:
                 result = await execute_tool(function_name, arguments, live_session)
             except ConfirmationRequired:
