@@ -149,6 +149,9 @@ class ArcReactor(QOpenGLWidget):
 
     def set_state(self, value):
         value = str(value or "").lower()
+        if value == "action":
+            self.sounds.play("action")
+            return
         previous_state = self.state
         if "user_sleep" in value:
             self.user_sleep_hidden = True
