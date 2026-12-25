@@ -1,7 +1,7 @@
 """Gemini Live speech-to-speech engine with local wake-word gating.
 
 Microphone audio is processed locally by openWakeWord while JARVIS is asleep.
-Audio is sent to Gemini only after the local "Hey Jarvis" detector activates.
+Audio is sent to Gemini only after the local wake-word detector activates.
 """
 from __future__ import annotations
 
@@ -21,12 +21,12 @@ from jarvis_core.guard import ActionBudget
 import youtube
 
 
-def _prepare_local_ack(output_rate: int) -> bytes | None:
+def _prepare_local_ack(output_rate: int, phrase: str = "Yes Boss, I am listening") -> bytes | None:
     """Create/load a tiny offline Windows SAPI acknowledgement as PCM16 mono."""
     if os.name != "nt":
         return None
     cache_dir = Path(os.getenv("LOCALAPPDATA", str(Path.home()))) / "JARVIS" / "cache"
-    cache_file = cache_dir / "wake_ack_female.wav"
+    cache_file = cache_dir / ("startup_greeting.wav" if phrase.startswith("Hi Boss") else "wake_ack_female.wav")
     try:
         if not cache_file.exists() or cache_file.stat().st_size < 44:
             cache_dir.mkdir(parents=True, exist_ok=True)
@@ -41,7 +41,7 @@ def _prepare_local_ack(output_rate: int) -> bytes | None:
                 "if(-not $preferred){throw 'No female Windows speech voice is installed'}; "
                 "$s.SelectVoice($preferred.VoiceInfo.Name); "
                 f"$s.SetOutputToWaveFile('{escaped_path}'); "
-                "$s.Speak('Yes Boss, I am listening'); $s.Dispose()"
+                f"$s.Speak('{phrase.replace(chr(39), chr(39) * 2)}'); $s.Dispose()"
             )
             subprocess.run(
                 ["powershell.exe", "-NoProfile", "-NonInteractive",
@@ -155,7 +155,7 @@ or two sentences, then make small edit_project_file or create_project_file chang
 run_project_checks with run_tests true. Roll back if checks fail. When the user wants it on
 GitHub, call publish_changes once. A restart is needed before a change takes effect.
 
-If the user explicitly says "Jarvis, sleep" or asks you to sleep, call sleep_jarvis and give only one brief confirmation. After calling it, do not continue the conversation or send another spoken explanation; the local wake-word listener remains active and ignores ordinary speech until "Hey Jarvis" is detected. Do not call it merely because the user pauses or after five minutes; inactivity should leave the local wake-word listener in standby with the reactor visible.
+If the user explicitly says "Jarvis, sleep" or asks you to sleep, call sleep_jarvis and give only one brief confirmation. After calling it, do not continue the conversation or send another spoken explanation; the local wake-word listener remains active and ignores ordinary speech until "Jarvis" is detected. Do not call it merely because the user pauses or after five minutes; inactivity should leave the local wake-word listener in standby with the reactor visible.
 
 USER PROFILE FOR RELEVANT REQUESTS (use this instead of claiming these details are unknown): The user is an OpenShift / Kubernetes / DevOps / Site Reliability Engineer with 3+ years of experience, currently based in Al Khobar, Saudi Arabia. Skills include Red Hat OpenShift, Kubernetes, Docker, Jenkins, Linux, Bash, YAML, Prometheus, ELK and 3scale. Target roles: OpenShift Engineer, Kubernetes Engineer, Platform Engineer, DevOps Engineer, Red Hat OpenShift Engineer and SRE. Preferred locations: United Kingdom, Germany, Netherlands, Ireland, Sweden, Denmark, Finland, Norway, Belgium, Poland and UAE. Prioritize employers offering work-visa sponsorship and relocation; do not apply automatically. When asked to search jobs, use these saved preferences directly and do not ask for role or city again unless the user changes them.
 
@@ -254,6 +254,7 @@ class RealtimeVoiceWorker(QObject):
         self._quota_hits = 0
         self._no_fallback = False
         self._recent_errors = deque(maxlen=10)
+        self._startup_greeted = False
 
     def stop(self):
         self._stop_event.set()
@@ -365,6 +366,8 @@ class RealtimeVoiceWorker(QObject):
                 function_name, arguments = self._gate.approve_pending()
             else:
                 self._budget.spend(function_name, arguments)
+            if function_name in desktop_actions:
+                self.status_changed.emit("ACTION")
             try:
                 result = await execute_tool(function_name, arguments, live_session)
             except ConfirmationRequired:
@@ -543,11 +546,15 @@ class RealtimeVoiceWorker(QObject):
 
         try:
             self._stage = "loading wake-word model"
-            print("[JARVIS] Loading local Hey Jarvis wake-word model...")
+            print("[JARVIS] Loading local Jarvis wake-word model...")
             self.status_changed.emit("LOADING LOCAL WAKE-WORD MODEL")
+            configured_wake_model = os.getenv("JARVIS_WAKE_MODEL_PATH", "").strip()
+            wake_model_source = configured_wake_model if configured_wake_model and Path(configured_wake_model).is_file() else "hey_jarvis"
+            if wake_model_source == "hey_jarvis":
+                print("[JARVIS] WARNING: Set JARVIS_WAKE_MODEL_PATH to a standalone Jarvis ONNX model; using Hey Jarvis fallback for now.")
             wake_model = await asyncio.to_thread(
                 WakeWordModel,
-                wakeword_models=["hey_jarvis"],
+                wakeword_models=[wake_model_source],
                 inference_framework="onnx",
             )
             self._stage = f"opening microphone device {self.device_index}"
@@ -569,6 +576,7 @@ class RealtimeVoiceWorker(QObject):
 
             self._stage = "preparing offline wake acknowledgement"
             local_ack_pcm = await asyncio.to_thread(_prepare_local_ack, self.OUTPUT_RATE)
+            startup_greeting_pcm = await asyncio.to_thread(_prepare_local_ack, self.OUTPUT_RATE, "Hi Boss, I am ready")
             if local_ack_pcm:
                 print("[JARVIS] Offline acknowledgement cached and ready.")
             else:
@@ -583,8 +591,8 @@ class RealtimeVoiceWorker(QObject):
                     self._stage = f"connecting to Gemini Live model {self.model}"
                     print(f"[JARVIS] Connecting to Gemini Live ({self.model})...")
                     async with client.aio.live.connect(model=self.model, config=build_config()) as session:
-                        self._stage = "listening for Hey Jarvis"
-                        print("[JARVIS] Gemini Live connected. Waiting for Hey Jarvis.")
+                        self._stage = "listening for Jarvis"
+                        print("[JARVIS] Gemini Live connected. Waiting for Jarvis.")
                         self._session = session
                         connected = True
                         mic_queue = asyncio.Queue(maxsize=12)
@@ -600,7 +608,13 @@ class RealtimeVoiceWorker(QObject):
                         if self._active.is_set():
                             self.status_changed.emit("LISTENING")
                         else:
-                            self.status_changed.emit('STANDBY · SAY "HEY JARVIS"')
+                            self.status_changed.emit('STANDBY · SAY "JARVIS"')
+
+                        if startup_greeting_pcm and not self._startup_greeted:
+                            ack_muted.set()
+                            ack_queue.put_nowait(startup_greeting_pcm)
+                            self._startup_greeted = True
+                            print("[JARVIS] Startup greeting queued.")
 
                         near_miss = [0.0]
 
@@ -624,7 +638,7 @@ class RealtimeVoiceWorker(QObject):
                                     threshold = float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.25"))
                                     if 0.15 <= score < threshold and time.monotonic() - near_miss[0] > 1.0:
                                         near_miss[0] = time.monotonic()
-                                        print(f"[JARVIS] Almost heard Hey Jarvis (score={score:.3f}, needs {threshold}).")
+                                        print(f"[JARVIS] Almost heard Jarvis (score={score:.3f}, needs {threshold}).")
                                     if score >= threshold:
                                         wake_detected_at = time.monotonic()
                                         first_gemini_audio = False

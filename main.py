@@ -22,6 +22,7 @@ load_dotenv()
 from OpenGL.GL import *
 from intro import AssemblyIntro
 from realtime_voice_engine import RealtimeVoiceWorker
+from jarvis_sounds import ReactorSounds
 
 
 class ArcReactor(QOpenGLWidget):
@@ -47,6 +48,7 @@ class ArcReactor(QOpenGLWidget):
         self.setMask(QRegion(self.rect(), QRegion.RegionType.Ellipse))
 
         self.state = "standby"
+        self.sounds = ReactorSounds()
         self.user_sleep_hidden = False
         self.phase = 0.0
         self.clock = 0.0
@@ -147,9 +149,15 @@ class ArcReactor(QOpenGLWidget):
 
     def set_state(self, value):
         value = str(value or "").lower()
+        if value == "action":
+            self.sounds.play("action")
+            return
+        previous_state = self.state
         if "user_sleep" in value:
             self.user_sleep_hidden = True
             self.state = "standby"
+            if previous_state != "standby":
+                self.sounds.play("shutdown")
             self.hide()
             return
         if "wake_word_detected" in value:
@@ -173,6 +181,13 @@ class ArcReactor(QOpenGLWidget):
             self.state = "thinking"
         elif "sleep" in value or "standby" in value or "stopp" in value:
             self.state = "standby"
+        if self.state != previous_state:
+            if self.state == "thinking":
+                self.sounds.play("thinking")
+            elif self.state == "speaking":
+                self.sounds.play("speaking")
+            elif self.state == "standby" and previous_state not in ("standby", "error"):
+                self.sounds.play("shutdown")
         self.update()
 
     def paintGL(self):
@@ -581,6 +596,7 @@ if __name__ == "__main__":
     # Give OpenGL a moment to draw the first frame before breaking it into pieces.
     def boot():
         # Connect while the lasers are still drawing, so JARVIS is ready sooner.
+        reactor.sounds.play("startup")
         reactor.play_intro(lambda: None)
         reactor.start_listener()
 

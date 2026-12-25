@@ -636,11 +636,16 @@ class ScreenController:
             raise ValueError("Scroll direction must be up or down.")
         clicks = max(1, min(int(amount), 10)) * (1 if normalized == "up" else -1)
         pyautogui, _, _, _ = self._desktop_modules()
-        if x is None and y is None:
-            pyautogui.scroll(clicks)
-            return
-        if x is None or y is None:
-            raise ValueError("Both x and y coordinates are required together.")
         current = pyautogui.size()
-        mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        if x is None and y is None:
+            # Hover a predictable central content area instead of relying on the
+            # pointer's last position (which may be over JARVIS, a toolbar, or a
+            # non-scrollable margin). This is the normal human way to scroll a page.
+            mapped_x, mapped_y = current.width // 2, current.height // 2
+        else:
+            if x is None or y is None:
+                raise ValueError("Both x and y coordinates are required together.")
+            mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
+        pyautogui.moveTo(mapped_x, mapped_y, duration=0.12)
         pyautogui.scroll(clicks, x=mapped_x, y=mapped_y)
+        time.sleep(0.18)
