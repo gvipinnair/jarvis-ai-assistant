@@ -1,4 +1,5 @@
 """Typing must never be reported as done unless the text arrived."""
+import time
 import unittest
 
 from screen_control import ScreenController, ScreenControlError
@@ -34,6 +35,7 @@ class FakeDesktop:
 def controller_for(desktop, title="WhatsApp"):
     controller = ScreenController()
     controller._has_capture = True
+    controller._capture_at = time.monotonic()
     controller._desktop_modules = lambda: (desktop, None, None, desktop)
     controller.foreground_window_title = lambda: title
     controller._focus_window = lambda name: False
@@ -52,6 +54,8 @@ class TypingTests(unittest.TestCase):
         desktop = FakeDesktop(box_focused=True)
         controller = controller_for(desktop)
         controller.type_text("Hi br", "WhatsApp", 500, 950)
+        controller._has_capture = True
+        controller._capture_at = time.monotonic()
         controller.type_text("Hi brother, naan anupuren", "WhatsApp", 500, 950)
         self.assertEqual(desktop.box, "Hi brother, naan anupuren")
 
@@ -70,9 +74,13 @@ class TypingTests(unittest.TestCase):
         controller = controller_for(desktop)
         controller._approval_callback = lambda action, details: True
         controller.type_text("naan nalaiku varen", "WhatsApp", 500, 950)
+        controller._has_capture = True
+        controller._capture_at = time.monotonic()
         with self.assertRaises(ScreenControlError):
             controller.send_whatsapp_message("something else", 500, 950)
         self.assertEqual(desktop.box, "naan nalaiku varen")
+        controller._has_capture = True
+        controller._capture_at = time.monotonic()
         self.assertIn("Sent", controller.send_whatsapp_message("naan nalaiku varen", 500, 950))
         self.assertEqual(desktop.sent, "naan nalaiku varen")
 
