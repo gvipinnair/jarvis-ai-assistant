@@ -5,6 +5,7 @@ A Windows desktop personal assistant built around Gemini Live speech-to-speech, 
 ## Experience
 
 - Floating, draggable, always-on-top 3D Arc Reactor. It is not a full-screen dashboard.
+- Original locally generated reactor audio: a startup power-up, subtle thinking and speaking cues, brief mechanical action accents, and a shutdown tone. No movie audio or extra sound package is required; set `JARVIS_SOUNDS=0` to mute.
 - Local "Hey Jarvis" wake-word detection. Standby microphone audio is processed locally; microphone audio is sent to Gemini only after wake activation.
 - Natural, continuous English, Malayalam, and Tamil conversations with the Gemini Live voice engine.
 - Female-sounding Gemini voice (Aoede by default).
