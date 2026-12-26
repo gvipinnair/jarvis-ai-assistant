@@ -327,15 +327,22 @@ class ScreenController:
     def window_control(self, action: str, app: str | None = None) -> str:
         """Minimize, maximize, restore or close a window without aiming at its buttons."""
         action = str(action).strip().lower()
+        if action == "show_desktop":
+            pyautogui, _, _, _ = self._desktop_modules()
+            pyautogui.hotkey("win", "d")
+            return "Showed the desktop."
         if action not in {"minimize", "maximize", "restore", "close"}:
-            raise ValueError("Use minimize, maximize, restore or close.")
+            raise ValueError("Use minimize, maximize, restore, close or show_desktop.")
         if app and action == "close":
             return self.close_app(app)
         pyautogui, _, _, _ = self._desktop_modules()
         if app:
-            wanted = WINDOW_TITLES.get(" ".join(app.lower().split()), app)
-            if not self._focus_window(wanted):
-                raise ScreenControlError(f"No open {app} window could be brought forward.")
+            # Act on the window directly: Windows often refuses to give a background
+            # program the focus, and these actions do not need it.
+            windows = self._windows_of(pyautogui, app)
+            for window in windows:
+                getattr(window, action)()
+            return f"Sent {action} to {len(windows)} {app} window(s)."
         window = pyautogui.getActiveWindow()
         if window is None:
             raise ScreenControlError("No window is in front.")
@@ -344,6 +351,38 @@ class ScreenController:
             raise ScreenControlError("Not closed: that is the terminal or JARVIS itself.")
         getattr(window, action)()
         return f"Sent {action} to the window {title!r}."
+
+    def _windows_of(self, pyautogui, app: str) -> list:
+        """One application's open windows, matched by title."""
+        name = " ".join(str(app).lower().split())
+        wanted = WINDOW_TITLES.get(name, name).lower()
+        found, titles = [], []
+        for window in pyautogui.getWindowsWithTitle(""):
+            title = re.sub(r"^\(\d+\)\s*", "", window.title.replace("\u200b", "")).strip()
+            if title:
+                titles.append(title)
+                if len(wanted) >= 3 and wanted in title.lower() and not self._matches(title, TERMINAL_WINDOWS):
+                    found.append(window)
+        if not found:
+            raise ScreenControlError(f"No open {app} window. Open windows: {'; '.join(titles[:12]) or 'none'}")
+        # "report - Notepad" is Notepad; a page that merely mentions it is not.
+        own = [w for w in found if w.title.replace("\u200b", "").strip().lower().endswith(wanted)]
+        return own or found
+
+    def _scroll_point(self, pyautogui, pane: str | None) -> tuple[int, int]:
+        """A point inside the front window: its main area, or its left-hand list."""
+        screen = pyautogui.size()
+        across = 0.18 if str(pane or "").strip().lower() == "list" else (0.65 if pane else 0.5)
+        try:
+            window = pyautogui.getActiveWindow()
+            left, top, width, height = window.left, window.top, window.width, window.height
+        except Exception:
+            left = None
+        if not isinstance(left, int) or width < 200 or height < 200:
+            left, top, width, height = 0, 0, screen.width, screen.height
+        x = max(1, min(screen.width - 2, left + int(width * across)))
+        y = max(1, min(screen.height - 2, top + height // 2))
+        return x, y
 
     def close_app(self, app: str) -> str:
         """Close one application's windows, never a terminal or JARVIS itself."""
@@ -514,6 +553,9 @@ class ScreenController:
                     window.minimize()
                     window.restore()
                     time.sleep(0.3)
+                if title.lower() not in ScreenController.foreground_window_title().lower():
+                    user32.SwitchToThisWindow(window._hWnd, True)
+                    time.sleep(0.3)
                 if title.lower() in ScreenController.foreground_window_title().lower():
                     return True
             except Exception:
@@ -675,7 +717,8 @@ class ScreenController:
         return f"Opened {parsed.hostname}."
 
     def scroll(self, direction: str, amount: int = 5, x: int | None = None,
-               y: int | None = None, speed: str = "normal") -> None:
+               y: int | None = None, speed: str = "normal",
+               app: str | None = None, pane: str | None = None) -> None:
         """Scroll once using a bounded slow, normal or fast wheel movement."""
         normalized = str(direction).strip().lower()
         if normalized not in {"up", "down"}:
@@ -695,9 +738,14 @@ class ScreenController:
         clicks = requested * notch * (1 if normalized == "up" else -1)
         pyautogui, _, _, _ = self._desktop_modules()
         current = pyautogui.size()
+        if app:
+            wanted = WINDOW_TITLES.get(" ".join(app.lower().split()), app)
+            if not self._focus_window(wanted):
+                raise ScreenControlError(f"Not scrolled: {app} could not be brought to the front.")
         if x is None and y is None:
-            # The wheel goes to whatever is under the mouse, so aim at the middle.
-            pyautogui.scroll(clicks, x=current.width // 2, y=current.height // 2)
+            # The wheel goes to whatever is under the mouse, so aim inside the front window.
+            point_x, point_y = self._scroll_point(pyautogui, pane)
+            pyautogui.scroll(clicks, x=point_x, y=point_y)
             return
         if x is None or y is None:
             raise ValueError("Both x and y coordinates are required together.")
