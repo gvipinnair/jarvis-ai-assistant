@@ -149,6 +149,22 @@ class ScreenController:
         self._capture_at = time.monotonic()
         return output.getvalue()
 
+    def peek(self) -> bytes:
+        """Tiny grey copy of the screen for noticing changes. Not usable for clicking."""
+        pyautogui, _, _, _ = self._desktop_modules()
+        return pyautogui.screenshot().convert("L").resize((192, 108)).tobytes()
+
+    def live_frame(self) -> bytes:
+        """A light frame for the live view. It does not count as a fresh capture for clicks."""
+        pyautogui, _, _, _ = self._desktop_modules()
+        import io
+
+        frame = pyautogui.screenshot().convert("RGB")
+        frame.thumbnail((768, 768))
+        output = io.BytesIO()
+        frame.save(output, format="JPEG", quality=70)
+        return output.getvalue()
+
     def click(self, x: int, y: int, button: str = "left", consequential: bool = False) -> None:
         """Click a visible coordinate; confirm only consequential actions."""
         if button not in {"left", "right", "middle"}:

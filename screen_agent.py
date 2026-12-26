@@ -9,6 +9,7 @@ import asyncio
 import json
 import os
 import re
+import time
 from dataclasses import dataclass
 
 from jarvis_core.approval import ConfirmationRequired
@@ -73,7 +74,7 @@ class Outcome:
 
 class ScreenAgent:
     def __init__(self, client, perform, capture, list_elements, screen_size,
-                 models: str | None = None, max_steps: int = 25, settle: float = 1.2):
+                 models: str | None = None, max_steps: int = 25, settle=1.2):
         self.client, self.perform, self.capture = client, perform, capture
         self.list_elements, self.screen_size = list_elements, screen_size
         names = models or os.getenv("JARVIS_SCREEN_MODEL", DEFAULT_MODELS)
@@ -143,6 +144,7 @@ class ScreenAgent:
         contents = [types.Content(role="user", parts=[types.Part(text=f"Task: {task}")])]
         repeats: dict[str, int] = {}
         for step in range(1, self.max_steps + 1):
+            started = time.monotonic()
             frame = await asyncio.to_thread(self.capture)
             self.elements = await asyncio.to_thread(self.list_elements)
             # Only the newest screen is sent, which keeps each step small.
@@ -157,7 +159,10 @@ class ScreenAgent:
             else:
                 contents.append(types.Content(role="user", parts=look))
 
+            looked = time.monotonic()
             response = await self._generate(contents)
+            print(f"[JARVIS] Screen step {step} timing: look {looked - started:.1f}s, "
+                  f"think {time.monotonic() - looked:.1f}s")
             content = response.candidates[0].content if response.candidates else None
             calls = [p.function_call for p in (content.parts if content and content.parts else []) if p.function_call]
             if not calls:
@@ -184,7 +189,10 @@ class ScreenAgent:
                         result = str(await self.perform(tool, tool_args))
                     except ConfirmationRequired as pending:
                         return Outcome("confirm", str(pending), (tool, tool_args))
-                    await asyncio.sleep(self.settle)
+                    if callable(self.settle):
+                        await self.settle()
+                    else:
+                        await asyncio.sleep(self.settle)
             except Exception as exc:
                 result = f"Failed: {type(exc).__name__}: {exc}"
                 print(f"[JARVIS] Screen step failed: {result}")

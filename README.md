@@ -58,6 +58,7 @@ Use Python 3.12 and PowerShell.
 - JARVIS_WAKE_THRESHOLD: local wake-word threshold, default 0.25. Lower values improve wake sensitivity but may increase false activations.
 - JARVIS_IDLE_SLEEP_SECONDS: inactivity timeout before returning to local wake-word standby. Default 0 disables automatic sleep; set a positive number of seconds to enable it.
 - JARVIS_SCREEN_MODEL: vision models for multi-step screen jobs.
+- JARVIS_LIVE_VIEW: 1 streams screen changes to the voice model during screen jobs (uses more quota), default 0.
 - JARVIS_AUTO_START: 1 starts JARVIS at Windows sign-in (default), 0 turns that off for new installs.
 
 ## Local data and privacy

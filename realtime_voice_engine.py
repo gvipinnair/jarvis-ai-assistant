@@ -334,6 +334,7 @@ class RealtimeVoiceWorker(QObject):
             from self_improvement import SelfRepair
             from integrations.gmail_reader import GmailReader
             from screen_agent import ScreenAgent, Outcome
+            from screen_watch import changed, wait_until_still
             from ui_tree import front_window_elements
             from wake_word import WakeDetector, load_recognizer
         except ImportError as exc:
@@ -442,7 +443,8 @@ class RealtimeVoiceWorker(QObject):
                 size = screen_tools._desktop_modules()[0].size()
                 return size.width, size.height
 
-            return ScreenAgent(client, perform, screen_tools.capture_screen, front_window_elements, screen_size)
+            return ScreenAgent(client, perform, screen_tools.capture_screen, front_window_elements, screen_size,
+                               settle=lambda: wait_until_still(screen_tools.peek))
 
         async def run_screen_task(task):
             try:
@@ -984,6 +986,32 @@ class RealtimeVoiceWorker(QObject):
                                         )
                                 await asyncio.sleep(3)
 
+                        async def live_view():
+                            """While a screen job runs, stream changes to the voice model (1 FPS at most)."""
+                            if os.getenv("JARVIS_LIVE_VIEW", "0") != "1":
+                                return
+                            shown = b""
+                            while not self._stop_event.is_set():
+                                await asyncio.sleep(1.0)
+                                if (self._agent_task is None or self._agent_task.done()
+                                        or not self._active.is_set()):
+                                    shown = b""
+                                    continue
+                                if "2.5" in self.model and tool_tasks:
+                                    continue  # same 1011 risk as microphone input
+                                try:
+                                    seen = await asyncio.to_thread(screen_tools.peek)
+                                    if not changed(shown, seen):
+                                        continue  # an unchanged screen would only use quota
+                                    frame = await asyncio.to_thread(screen_tools.live_frame)
+                                except Exception as exc:
+                                    print(f"[JARVIS] Live view skipped a frame: {type(exc).__name__}: {exc}")
+                                    continue
+                                shown = seen
+                                async with send_lock:
+                                    await session.send_realtime_input(
+                                        video=types.Blob(data=frame, mime_type="image/jpeg"))
+
                         async def stop_watcher():
                             while not self._stop_event.is_set():
                                 await asyncio.sleep(0.1)
@@ -1021,6 +1049,7 @@ class RealtimeVoiceWorker(QObject):
                             asyncio.create_task(reminder_monitor()),
                             asyncio.create_task(keep_session_alive()),
                             asyncio.create_task(stop_watcher()),
+                            asyncio.create_task(live_view()),
                         ]
                         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
                         for task in [*pending, *tool_tasks]:
