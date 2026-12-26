@@ -10,7 +10,7 @@ import signal
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QLockFile, QPoint, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QRegion
 from PySide6.QtWidgets import QApplication, QMenu
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -57,6 +57,7 @@ class ArcReactor(QOpenGLWidget):
         self.listener = None
         self.listener_thread = None
         self.closing = False
+        self.failed, self.restarts = False, 0
         self.gl_ready = False
         self._torus_lists = {}
         self._box_lists = {}
@@ -146,6 +147,11 @@ class ArcReactor(QOpenGLWidget):
 
     def set_state(self, value):
         value = str(value or "").lower()
+        # Asked to sleep: vanish until the wake word brings JARVIS back.
+        if value == "sleeping":
+            self.hide()
+        elif ("listen" in value or "speak" in value) and self.isHidden():
+            self.show()
         if "think" in value or "process" in value:
             self.state = "thinking"
         elif "speak" in value:
@@ -476,12 +482,18 @@ class ArcReactor(QOpenGLWidget):
 
     def on_error(self, message):
         print(f"[JARVIS] {message}")
+        self.failed = True
         self.set_state("error")
 
     def listener_stopped(self):
         self.listener_thread = None
         self.listener = None
         self.set_state("standby")
+        # At sign-in the network or microphone may not be ready yet, so try again.
+        if self.failed and not self.closing and self.restarts < 5:
+            self.failed = False
+            self.restarts += 1
+            QTimer.singleShot(60000, self.start_listener)
 
     def closeEvent(self, event):
         self.closing = True
@@ -522,6 +534,11 @@ def start_log():
 
 
 if __name__ == "__main__":
+    # Started by Windows, the working folder is not the project folder.
+    os.chdir(Path(__file__).resolve().parent)
+    lock = QLockFile(str(Path(os.getenv("LOCALAPPDATA") or Path.home()) / "jarvis.lock"))
+    if not lock.tryLock(100):
+        sys.exit("JARVIS is already running.")
     start_log()
     fmt = QSurfaceFormat()
     fmt.setRenderableType(QSurfaceFormat.RenderableType.OpenGL)

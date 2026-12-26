@@ -573,18 +573,21 @@ class ScreenController:
         self.show_browser()
         return f"Opened {parsed.hostname}."
 
-    def scroll(self, direction: str, amount: int = 3, x: int | None = None, y: int | None = None) -> None:
+    def scroll(self, direction: str, amount: int = 5, x: int | None = None, y: int | None = None) -> None:
         """Scroll a small, bounded amount. Scrolling is reversible routine navigation."""
         normalized = str(direction).strip().lower()
         if normalized not in {"up", "down"}:
             raise ValueError("Scroll direction must be up or down.")
-        clicks = max(1, min(int(amount), 10)) * (1 if normalized == "up" else -1)
+        # Windows counts a wheel notch as 120; without this nothing visibly moves.
+        notch = 120 if os.name == "nt" else 1
+        clicks = max(1, min(int(amount), 15)) * notch * (1 if normalized == "up" else -1)
         pyautogui, _, _, _ = self._desktop_modules()
+        current = pyautogui.size()
         if x is None and y is None:
-            pyautogui.scroll(clicks)
+            # The wheel goes to whatever is under the mouse, so aim at the middle.
+            pyautogui.scroll(clicks, x=current.width // 2, y=current.height // 2)
             return
         if x is None or y is None:
             raise ValueError("Both x and y coordinates are required together.")
-        current = pyautogui.size()
         mapped_x, mapped_y = self._map_coordinates(x, y, current.width, current.height)
         pyautogui.scroll(clicks, x=mapped_x, y=mapped_y)
