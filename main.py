@@ -10,7 +10,7 @@ import signal
 import sys
 from pathlib import Path
 
-from PySide6.QtCore import QPoint, QRectF, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QLockFile, QPoint, QRectF, Qt, QThread, QTimer, Signal
 from PySide6.QtGui import QColor, QRegion
 from PySide6.QtWidgets import QApplication, QMenu
 from PySide6.QtOpenGLWidgets import QOpenGLWidget
@@ -58,6 +58,7 @@ class ArcReactor(QOpenGLWidget):
         self.listener = None
         self.listener_thread = None
         self.closing = False
+        self.failed, self.restarts = False, 0
         self.gl_ready = False
         self._torus_lists = {}
         self._box_lists = {}
@@ -118,6 +119,11 @@ class ArcReactor(QOpenGLWidget):
         glLightfv(GL_LIGHT0, GL_SPECULAR, (1.0, 0.62, 0.46, 1.0))
         glMaterialfv(GL_FRONT_AND_BACK, GL_SPECULAR, (1.0, 0.48, 0.34, 1.0))
         glMaterialf(GL_FRONT_AND_BACK, GL_SHININESS, 88.0)
+        # A second, cooler light from below gives the metal its edges and depth.
+        glEnable(GL_LIGHT1)
+        glLightfv(GL_LIGHT1, GL_POSITION, (-4.0, -3.0, 2.0, 1.0))
+        glLightfv(GL_LIGHT1, GL_DIFFUSE, (0.30, 0.36, 0.48, 1.0))
+        glLightfv(GL_LIGHT1, GL_SPECULAR, (0.55, 0.65, 0.85, 1.0))
         self.gl_ready = True
 
     def resizeGL(self, width, height):
@@ -269,30 +275,48 @@ class ArcReactor(QOpenGLWidget):
         self._light_off()
 
     def _draw_housing(self):
-        self._torus(1.50, 0.11, (0.26, 0.09, 0.10, 1.0), 96, 14)
-        self._torus(1.36, 0.035, (0.80, 0.30, 0.18, 1.0), 96, 8)
-        self._torus(0.74, 0.07, (0.30, 0.10, 0.11, 1.0), 80, 12)
-        for i in range(30):
+        """Machined metal: stepped bezel, bolts, braces and copper trim."""
+        self._torus(1.55, 0.13, (0.34, 0.35, 0.39, 1.0), 96, 18)
+        self._torus(1.67, 0.045, (0.62, 0.63, 0.68, 1.0), 96, 10)
+        self._torus(1.41, 0.045, (0.16, 0.16, 0.19, 1.0), 96, 10)
+        self._torus(1.34, 0.022, (0.86, 0.52, 0.26, 1.0), 96, 8)
+        self._torus(0.79, 0.075, (0.40, 0.41, 0.45, 1.0), 80, 14)
+        self._torus(0.70, 0.028, (0.80, 0.48, 0.24, 1.0), 80, 8)
+        for i in range(12):
             glPushMatrix()
-            glRotatef(i * 12.0, 0.0, 0.0, 1.0)
-            self._box(1.50, 0.0, 0.08, 0.055, 0.04, 0.06, (0.55, 0.18, 0.14, 1.0))
+            glRotatef(i * 30.0 + 15.0, 0.0, 0.0, 1.0)
+            glTranslatef(1.55, 0.0, 0.135)
+            glColor4f(0.74, 0.75, 0.80, 1.0)
+            glNormal3f(0.0, 0.0, 1.0)
+            self._disc(0.052, 6)
+            glColor4f(0.10, 0.10, 0.12, 1.0)
+            self._disc(0.022, 6, z=0.004)
+            glPopMatrix()
+        for i in range(5):
+            glPushMatrix()
+            glRotatef(i * 72.0 + 36.0, 0.0, 0.0, 1.0)
+            self._box(1.06, 0.0, 0.02, 0.27, 0.05, 0.07, (0.46, 0.47, 0.52, 1.0))
             glPopMatrix()
 
     def _draw_coils(self, t, pulse):
-        """Ten wound coils with energy running around them."""
+        """Ten copper-wound coils with energy running around them."""
         for i in range(10):
             angle = i * 36.0
             glPushMatrix()
             glRotatef(angle, 0.0, 0.0, 1.0)
-            self._box(1.06, 0.0, 0.0, 0.22, 0.15, 0.10, (0.20, 0.10, 0.11, 1.0))
-            for j in range(5):
-                self._box(0.90 + j * 0.08, 0.0, 0.09, 0.018, 0.17, 0.035, (0.85, 0.42, 0.20, 1.0))
+            self._box(1.07, 0.0, 0.0, 0.235, 0.175, 0.09, (0.14, 0.12, 0.13, 1.0))
+            for j in range(11):
+                shade = 1.0 if j % 2 == 0 else 0.78
+                self._box(0.87 + j * 0.04, 0.0, 0.095, 0.014, 0.19, 0.04,
+                          (0.90 * shade, 0.50 * shade, 0.22 * shade, 1.0))
+            for end in (0.83, 1.31):
+                self._box(end, 0.0, 0.06, 0.022, 0.215, 0.075, (0.55, 0.56, 0.61, 1.0))
             glPopMatrix()
         self._light_on()
         for i in range(10):
             wave = 0.5 + 0.5 * math.sin(t * (2.0 + 4.0 * self.energy) - i * math.tau / 10)
             self._arc(0.86, 1.28, i * 36 + 13, 10, 0.20 + 0.70 * wave, 0.06, 0.2 * wave)
-        self._arc(1.29, 1.33, 0, 360, 0.55 + 0.35 * pulse, 0.10, 0.2)
+        self._arc(1.29, 1.32, 0, 360, 0.55 + 0.35 * pulse, 0.10, 0.2)
         self._light_off()
 
     def _draw_core(self, t, pulse):
@@ -314,6 +338,14 @@ class ArcReactor(QOpenGLWidget):
         for radius, alpha, white in ((0.40, 0.16, 0.0), (0.27, 0.30, 0.15), (0.17, 0.55, 0.45), (0.09, 0.95, 0.85)):
             self._tint(alpha, white)
             self._disc(radius * (0.92 + 0.14 * pulse * self.energy), 48, z=0.28)
+        # A curved highlight makes the centre read as glass.
+        glColor4f(1.0, 1.0, 1.0, 0.22)
+        glBegin(GL_QUAD_STRIP)
+        for i in range(21):
+            a = math.radians(105 + i * 3.5)
+            glVertex3f(math.cos(a) * 0.53, math.sin(a) * 0.53, 0.30)
+            glVertex3f(math.cos(a) * 0.60, math.sin(a) * 0.60, 0.30)
+        glEnd()
         self._light_off()
 
     def _draw_gyros(self, t):
@@ -491,12 +523,18 @@ class ArcReactor(QOpenGLWidget):
 
     def on_error(self, message):
         print(f"[JARVIS] {message}")
+        self.failed = True
         self.set_state("error")
 
     def listener_stopped(self):
         self.listener_thread = None
         self.listener = None
         self.set_state("standby")
+        # At sign-in the network or microphone may not be ready yet, so try again.
+        if self.failed and not self.closing and self.restarts < 5:
+            self.failed = False
+            self.restarts += 1
+            QTimer.singleShot(60000, self.start_listener)
 
     def closeEvent(self, event):
         self.closing = True
@@ -558,6 +596,11 @@ def start_log():
 
 
 if __name__ == "__main__":
+    # Started by Windows, the working folder is not the project folder.
+    os.chdir(Path(__file__).resolve().parent)
+    lock = QLockFile(str(Path(os.getenv("LOCALAPPDATA") or Path.home()) / "jarvis.lock"))
+    if not lock.tryLock(100):
+        sys.exit("JARVIS is already running.")
     start_log()
     ensure_windows_startup()
     fmt = QSurfaceFormat()

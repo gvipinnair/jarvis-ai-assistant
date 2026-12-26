@@ -39,6 +39,8 @@ class AutonomyPolicy:
         "complete_reminder": ActionLevel.ROUTINE,
         "open_app": ActionLevel.ROUTINE,
         "close_app": ActionLevel.ROUTINE,
+        "do_on_screen": ActionLevel.ROUTINE,
+        "stop_screen_task": ActionLevel.ROUTINE,
         "window_control": ActionLevel.ROUTINE,
         "whatsapp_search": ActionLevel.ROUTINE,
         "open_url": ActionLevel.ROUTINE,

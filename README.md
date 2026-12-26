@@ -5,7 +5,7 @@ A Windows desktop personal assistant built around Gemini Live speech-to-speech, 
 ## Experience
 
 - Floating, draggable, always-on-top 3D Arc Reactor. It is not a full-screen dashboard.
-- Local Jarvis wake-word standby. Microphone audio is processed locally until activation; once active, natural multi-turn conversation continues without repeating the wake phrase. Automatic idle sleep is disabled by default.
+- Greets you at start-up, then wakes on "Jarvis" or "Hey Jarvis", detected locally. Once active, conversation continues without repeating the wake word. Say "Jarvis, sleep" to hide the reactor.
 - Natural, continuous English, Malayalam, and Tamil conversations with the Gemini Live voice engine.
 - Female-sounding Gemini voice (Aoede by default).
 - Local SQLite memory for user-approved facts and recent conversation context.
@@ -57,6 +57,8 @@ Use Python 3.12 and PowerShell.
 - JARVIS_SPEAKER_DEVICE: tested speaker device index, default 3.
 - JARVIS_WAKE_THRESHOLD: local wake-word threshold, default 0.25. Lower values improve wake sensitivity but may increase false activations.
 - JARVIS_IDLE_SLEEP_SECONDS: inactivity timeout before returning to local wake-word standby. Default 0 disables automatic sleep; set a positive number of seconds to enable it.
+- JARVIS_SCREEN_MODEL: vision models for multi-step screen jobs.
+- JARVIS_AUTO_START: 1 starts JARVIS at Windows sign-in (default), 0 turns that off for new installs.
 
 ## Local data and privacy
 
