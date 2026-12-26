@@ -4,8 +4,10 @@ on:
   push:
     branches:
       - feature/full-autonomy-core
+      - fix/human-screen-control
   pull_request:
     branches:
+      - feature/full-autonomy-core
       - feature/gemini-live
       - feature/natural-conversation
 
@@ -18,6 +20,6 @@ jobs:
         with:
           python-version: "3.12"
       - name: Compile JARVIS modules
-        run: python -m py_compile main.py realtime_voice_engine.py screen_control.py git_access.py self_improvement.py jarvis_core/*.py integrations/*.py intro.py app_launcher.py youtube.py browser.py tests/*.py
+        run: python -m py_compile main.py realtime_voice_engine.py screen_control.py git_access.py self_improvement.py jarvis_core/*.py integrations/*.py intro.py app_launcher.py youtube.py browser.py screen_agent.py ui_tree.py wake_word.py screen_watch.py tests/*.py
       - name: Run local core tests
         run: python -m unittest discover -s tests -v
