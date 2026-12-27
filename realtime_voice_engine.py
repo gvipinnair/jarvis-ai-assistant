@@ -91,6 +91,13 @@ before the next step. If the page is still loading, call capture_screen again. I
 missed or a popup appeared, understand the new screen and try a different approach. After
 a few failed attempts stop and say honestly what blocked you. Never claim success that the
 latest screenshot does not show.
+When the foreground app exposes Windows accessibility controls, prefer list_accessible_controls
+then click_accessible_control or type_accessible_control using the returned ID. This is more
+reliable than guessing coordinates. IDs expire after any action or UI change, so list controls
+again before the next named action. If a control is missing or UI Automation is unavailable,
+fall back to the latest screenshot and existing coordinate tools. Never type into password
+fields or claim a named-control action succeeded without observing the resulting screen.
+
 Coordinates for click_screen and scroll_screen are normalized from 0 to 1000 across the
 screenshot: x from left to right, y from top to bottom. Aim at the center of the target and
 only click targets visible in the latest screenshot.
@@ -297,6 +304,8 @@ class RealtimeVoiceWorker(QObject):
         audio = pyaudio.PyAudio()
         input_stream = output_stream = None
         screen_tools = ScreenController(approval_callback=self._gate.authorize)
+        from desktop_accessibility import WindowsAccessibility
+        accessibility_tools = WindowsAccessibility(approval_callback=self._gate.authorize)
         git_tools = GitAccess(approval_callback=self._gate.authorize)
         repair_tools = SelfRepair(approval_callback=self._gate.authorize)
         memory_store = MemoryStore()
@@ -305,6 +314,9 @@ class RealtimeVoiceWorker(QObject):
         gmail_reader = GmailReader()
 
         function_declarations = [
+            {"name": "list_accessible_controls", "description": "List visible named controls in the foreground Windows app. Use this before named-control interaction; IDs are valid only until the next action or UI change.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "click_accessible_control", "description": "Click a control by the ID returned by the latest list_accessible_controls call. Never use stale IDs; consequential actions still need separate confirmation.", "parameters": {"type": "OBJECT", "properties": {"element_id": {"type": "STRING"}}, "required": ["element_id"]}},
+            {"name": "type_accessible_control", "description": "Type into a named editable control by ID from the latest list_accessible_controls call. Password fields are blocked. This does not send or submit.", "parameters": {"type": "OBJECT", "properties": {"element_id": {"type": "STRING"}, "text": {"type": "STRING"}}, "required": ["element_id", "text"]}},
             {"name": "capture_screen", "description": "Capture the primary display for visual understanding during the user's requested task. Routine observation; no approval prompt.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "click_screen", "description": "Click a visible screen coordinate as a routine task step. Capture the screen first. Coordinates are 0-1000 across the screenshot. Set consequential=true only when the click activates a clearly identified Send, Submit, Delete, Purchase, Pay, or similarly irreversible action; those require spoken approval.", "parameters": {"type": "OBJECT", "properties": {"x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}, "button": {"type": "STRING", "enum": ["left", "right", "middle"]}, "consequential": {"type": "BOOLEAN"}}, "required": ["x", "y"]}},
             {"name": "type_text", "description": "Paste text into an input box. Pass window (for example WhatsApp) to require that app, and x and y (0-1000) of the input box to click it first; both are needed for WhatsApp. In WhatsApp the text replaces the current draft, so always pass the complete message. Set native_script=true only if the user asks for Tamil or Malayalam script. It does not send. Only say it was typed if the result says Verified or the screenshot shows it.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}, "window": {"type": "STRING"}, "native_script": {"type": "BOOLEAN"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["text"]}},
@@ -351,7 +363,7 @@ class RealtimeVoiceWorker(QObject):
             frame = await asyncio.to_thread(screen_tools.capture_screen)
             await live_session.send_realtime_input(video=types.Blob(data=frame, mime_type="image/jpeg"))
 
-        desktop_actions = {"open_app", "window_control", "close_app", "whatsapp_search", "open_url", "scroll_screen", "click_screen", "type_text", "press_key", "hotkey", "send_whatsapp_message", "play_youtube"}
+        desktop_actions = {"open_app", "window_control", "close_app", "whatsapp_search", "open_url", "scroll_screen", "click_screen", "type_text", "press_key", "hotkey", "send_whatsapp_message", "play_youtube", "list_accessible_controls", "click_accessible_control", "type_accessible_control"}
 
         async def run_tool(function_name, arguments, live_session):
             """Execute one call, then show the model the result of desktop actions."""
@@ -463,6 +475,13 @@ class RealtimeVoiceWorker(QObject):
             if function_name == "scroll_screen":
                 await asyncio.to_thread(screen_tools.scroll, str(arguments["direction"]), int(arguments.get("amount", 3)), arguments.get("x"), arguments.get("y"))
                 return "Screen scrolled."
+            if function_name == "list_accessible_controls":
+                result = await asyncio.to_thread(accessibility_tools.list_controls)
+                return json.dumps(result, ensure_ascii=False)
+            if function_name == "click_accessible_control":
+                return await asyncio.to_thread(accessibility_tools.click, str(arguments["element_id"]))
+            if function_name == "type_accessible_control":
+                return await asyncio.to_thread(accessibility_tools.type_text, str(arguments["element_id"]), str(arguments["text"]))
             if function_name == "capture_screen":
                 await show_screen(live_session)
                 return "Screenshot sent."
