@@ -68,6 +68,13 @@ class GitAccess:
     def current_branch(self) -> str:
         return self._run(["branch", "--show-current"])
 
+    def branch_info(self) -> dict:
+        branch = self.current_branch()
+        if not branch:
+            return {"branch": None, "detached_head": self._run(["rev-parse", "--short", "HEAD"])}
+        result = subprocess.run(["git", "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}"], cwd=self.repository, capture_output=True, text=True, timeout=10, check=False, shell=False)
+        return {"branch": branch, "upstream": result.stdout.strip() if result.returncode == 0 else None}
+
     def diff(self, staged: bool = False) -> str:
         return self._run(["diff", "--cached" if staged else "--"])
 
