@@ -91,6 +91,13 @@ before the next step. If the page is still loading, call capture_screen again. I
 missed or a popup appeared, understand the new screen and try a different approach. After
 a few failed attempts stop and say honestly what blocked you. Never claim success that the
 latest screenshot does not show.
+When the foreground app exposes Windows accessibility controls, prefer list_accessible_controls
+then click_accessible_control or type_accessible_control using the returned ID. This is more
+reliable than guessing coordinates. IDs expire after any action or UI change, so list controls
+again before the next named action. If a control is missing or UI Automation is unavailable,
+fall back to the latest screenshot and existing coordinate tools. Never type into password
+fields or claim a named-control action succeeded without observing the resulting screen.
+
 Coordinates for click_screen and scroll_screen are normalized from 0 to 1000 across the
 screenshot: x from left to right, y from top to bottom. Aim at the center of the target and
 only click targets visible in the latest screenshot.
