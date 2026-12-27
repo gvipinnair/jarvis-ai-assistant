@@ -1,11 +1,34 @@
 """Fail-closed optional Windows UI Automation for named desktop controls."""
 from __future__ import annotations
 from dataclasses import dataclass
-import hashlib, json, os
+import hashlib, json, os, re
 from typing import Any
+
+from screen_control import TERMINAL_WINDOWS
+
+EDITABLE_TYPES = {"Edit", "Document", "ComboBox"}
+# Field names that hold secrets even when the app does not mark them as password boxes.
+SECRET_FIELD_NAME = re.compile(
+    r"pass(word|code|phrase)|\bpin\b|\bcvv\b|\bcvc\b|security code|verification code|one[- ]time|\botp\b|card number",
+    re.I,
+)
+# pywinauto's send-keys syntax treats these characters as commands, not text.
+_KEY_SYNTAX = set("{}()+^%~")
+
 
 class AccessibilityError(RuntimeError):
     """UI Automation could not safely complete an operation."""
+
+
+def escape_keys(text: str) -> str:
+    """Make ``text`` type literally with pywinauto's ``type_keys``.
+
+    Without this, text such as ``{ENTER}`` or ``~`` presses Enter, ``%{F4}`` presses
+    Alt+F4 and an unbalanced ``(`` raises an error. Typing must never press keys.
+    """
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in text):
+        raise ValueError("Text must not contain tabs, new lines or other control characters.")
+    return "".join("{" + ch + "}" if ch in _KEY_SYNTAX else ch for ch in text)
 
 @dataclass(frozen=True)
 class ElementSnapshot:
@@ -36,7 +59,23 @@ class WindowsAccessibility:
 
     @staticmethod
     def _password(control, info):
-        return bool(getattr(info,"is_password",False))
+        """True for password fields; editable fields whose state is unknown count as passwords.
+
+        pywinauto has no ``is_password`` attribute, so the real answer comes from the UI
+        Automation element itself. Without this check the password block never triggered.
+        """
+        flag = getattr(info, "is_password", None)  # test doubles and other backends
+        if flag is None:
+            try:
+                flag = bool(info.element.CurrentIsPassword)
+            except AttributeError:
+                flag = False
+            except Exception:
+                return True  # UI Automation could not answer: fail closed
+        if flag:
+            return True
+        kind = str(getattr(info, "control_type", "") or "")
+        return kind in EDITABLE_TYPES and bool(SECRET_FIELD_NAME.search(str(getattr(info, "name", "") or "")))
 
     @staticmethod
     def _id(title, info):
@@ -104,9 +143,17 @@ class WindowsAccessibility:
 
     def type_text(self, element_id, text):
         if not isinstance(text,str) or not text or len(text)>4000: raise ValueError("Text must contain 1–4000 characters.")
+        keys=escape_keys(text)
         ctl,item=self._resolve(element_id)
-        if item["type"] not in {"Edit","Document","ComboBox"}: raise AccessibilityError("Only verified editable controls accept text.")
-        try: ctl.set_focus(); ctl.type_keys(text,with_spaces=True,set_foreground=False)
+        if item["type"] not in EDITABLE_TYPES: raise AccessibilityError("Only verified editable controls accept text.")
+        window=self._snapshot.window_title
+        if any(re.search(rf"\b{re.escape(word)}\b",window.lower()) for word in TERMINAL_WINDOWS):
+            # Same rule as screen_control: text typed into a terminal waits for approval first.
+            if self._approval_callback is None or self._approval_callback(
+                "type_in_terminal", {"window": window, "text": text}
+            ) is not True:
+                raise PermissionError("Explicit approval is required to type into a terminal.")
+        try: ctl.set_focus(); ctl.type_keys(keys,with_spaces=True,set_foreground=False)
         except Exception as exc: raise AccessibilityError(f"Typing failed: {type(exc).__name__}: {exc}") from exc
         self._snapshot=None
         return f"Typed into {item['name'] or 'selected field'}; observe again before claiming success."

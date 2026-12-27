@@ -27,6 +27,29 @@ class MemoryStoreTests(unittest.TestCase):
             store.close()
 
 
+class MemoryRecallRankingTests(unittest.TestCase):
+    def test_natural_questions_find_memories_and_best_match_comes_first(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = MemoryStore(Path(folder) / "memory.sqlite3")
+            store.remember("Drinks tea every morning", "food")
+            store.remember("Drinks green tea with lemon in the morning", "food")
+            store.remember("Works on OpenShift clusters", "work")
+            results = store.recall("What do I like to drink in the morning?")
+            self.assertEqual(len(results), 2)
+            self.assertIn("green tea", results[0]["content"])
+            self.assertEqual(store.recall("what is my favourite colour"), [])
+            store.close()
+
+    def test_query_of_only_filler_words_returns_recent_memories(self):
+        with tempfile.TemporaryDirectory() as folder:
+            store = MemoryStore(Path(folder) / "memory.sqlite3")
+            store.remember("First fact")
+            store.remember("Second fact")
+            self.assertEqual(len(store.recall("what do you know about me")), 2)
+            self.assertEqual(len(store.recall("")), 2)
+            store.close()
+
+
 class TaskStoreTests(unittest.TestCase):
     def test_create_list_complete_reminder(self):
         with tempfile.TemporaryDirectory() as folder:

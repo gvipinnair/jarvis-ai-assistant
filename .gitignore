@@ -17,3 +17,9 @@ credentials.json
 token.json
 gmail_token.json
 client_secret*.json
+
+# Written by debug_main.py and local databases
+jarvis_error.txt
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

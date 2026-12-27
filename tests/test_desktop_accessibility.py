@@ -51,4 +51,46 @@ class Tests(unittest.TestCase):
     def test_non_edit_type_blocked(self):
         self.c.element_info.control_type="Button"; e=self.u.list_controls()["elements"][0]
         with self.assertRaises(AccessibilityError): self.u.type_text(e["id"],"hello")
+    def _first(self): return self.u.list_controls()["elements"][0]
+    def test_key_syntax_is_typed_literally(self):
+        # "{ENTER}", "~" and "%{F4}" must never press keys through type_keys.
+        e=self._first(); self.u.type_text(e["id"],"a{ENTER}~%{F4}^(x)+b")
+        self.assertEqual(self.c.typed,"a{{}ENTER{}}{~}{%}{{}F4{}}{^}{(}x{)}{+}b")
+    def test_control_characters_rejected(self):
+        for text in ("line1\nline2","tab\there"):
+            with self.subTest(text=text):
+                e=self._first()
+                with self.assertRaises(ValueError): self.u.type_text(e["id"],text)
+        self.assertIsNone(self.c.typed)
+    def test_real_uia_password_flag_is_read(self):
+        # pywinauto has no is_password; the flag lives on the COM element.
+        del self.c.element_info.is_password
+        self.c.element_info.element=SimpleNamespace(CurrentIsPassword=True)
+        e=self._first()
+        self.assertTrue(e["password"])
+        with self.assertRaises(AccessibilityError): self.u.type_text(e["id"],"secret")
+        self.assertIsNone(self.c.typed)
+    def test_uia_flag_unreadable_fails_closed(self):
+        class Broken:
+            @property
+            def CurrentIsPassword(self): raise OSError("COM error")
+        del self.c.element_info.is_password
+        self.c.element_info.element=Broken()
+        self.assertTrue(self._first()["password"])
+    def test_uia_flag_false_allows_typing(self):
+        del self.c.element_info.is_password
+        self.c.element_info.element=SimpleNamespace(CurrentIsPassword=False)
+        e=self._first(); self.u.type_text(e["id"],"hello"); self.assertEqual(self.c.typed,"hello")
+    def test_secret_named_edit_field_blocked_but_button_allowed(self):
+        self.c.element_info.name="Enter your PIN"
+        self.assertTrue(self._first()["password"])
+        self.c.element_info.control_type="Button"; self.c.element_info.name="Forgot password"
+        self.assertFalse(self._first()["password"])
+    def test_typing_into_terminal_requires_approval(self):
+        self.w.title="Windows PowerShell"
+        e=self._first()
+        with self.assertRaises(PermissionError): self.u.type_text(e["id"],"dir")
+        self.assertIsNone(self.c.typed)
+        self.u=WindowsAccessibility(Backend(self.w),approval_callback=lambda a,d: True)
+        e=self._first(); self.u.type_text(e["id"],"dir"); self.assertEqual(self.c.typed,"dir")
 if __name__=="__main__": unittest.main()

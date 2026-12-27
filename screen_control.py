@@ -552,7 +552,7 @@ class ScreenController:
         if not executable:
             try:
                 return app_launcher.launch(name)
-            except (ValueError, FileNotFoundError):
+            except (ValueError, OSError, RuntimeError, subprocess.SubprocessError):
                 # Treat an unavailable app name as a web destination, like a person
                 # would: prefer a known official site, otherwise search the web.
                 websites = {

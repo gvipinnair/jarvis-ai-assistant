@@ -24,8 +24,10 @@ BACKUP_DIR = ".jarvis_backups"
 # JARVIS may read these but never rewrite its own safety controls.
 LOCKED_FILES = {
     "jarvis_core/approval.py", "jarvis_core/guard.py", "jarvis_core/policy.py",
-    "self_improvement.py", "git_access.py",
+    "self_improvement.py", "git_access.py", "desktop_accessibility.py",
 }
+# Workflow files decide which checks guard every change, so they are locked too.
+LOCKED_PREFIXES = ("tests/", ".github/")
 READABLE_SUFFIXES = {".py", ".md", ".txt", ".toml", ".yaml", ".yml", ".ini", ".cfg"}
 MAX_READ_CHARS = 30_000
 
@@ -144,7 +146,7 @@ class SelfRepair:
 
     def _check_writable(self, relative: str) -> None:
         normalized = PurePosixPath(relative.replace("\\", "/")).as_posix().lower()
-        if normalized in LOCKED_FILES or normalized.startswith("tests/"):
+        if normalized in LOCKED_FILES or normalized.startswith(LOCKED_PREFIXES):
             raise PermissionError(f"JARVIS is not allowed to change its safety file: {relative}")
 
     def edit_file(self, relative: str, old_text: str, new_text: str) -> str:
@@ -198,7 +200,7 @@ class SelfRepair:
             raise RuntimeError("Git rejected the patch during validation.")
 
         self._authorize("apply_code_patch", {"files": paths, "patch": patch, "patch_bytes": len(patch.encode("utf-8"))})
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
         backup_root = self.repository / BACKUP_DIR / stamp
         backup_root.mkdir(parents=True, exist_ok=False)
         manifest = {"created_at": stamp, "files": []}
@@ -219,6 +221,8 @@ class SelfRepair:
         return str(backup_root.relative_to(self.repository))
 
     def rollback(self, backup_id: str) -> None:
+        # apply_patch reports ".jarvis_backups/<id>"; accept that form as well as the bare id.
+        backup_id = str(backup_id).replace("\\", "/").removeprefix(f"{BACKUP_DIR}/")
         backup_root = (self.repository / BACKUP_DIR / backup_id).resolve()
         expected_root = (self.repository / BACKUP_DIR).resolve()
         if expected_root not in backup_root.parents or not backup_root.is_dir():

@@ -15,6 +15,23 @@ from typing import Callable
 
 ApprovalCallback = Callable[[str, dict], bool]
 
+PROTECTED_NAMES = {"id_rsa", "id_ed25519", "credentials.json", "service-account.json"}
+PROTECTED_SUFFIXES = (".pem", ".key", ".p12", ".pfx")
+PROTECTED_DIRS = {"secrets", "credentials", "keys", ".git"}
+
+
+def is_protected_path(value: str | Path) -> bool:
+    """True for environment files, keys and anything under a secrets-style folder."""
+    path = Path(value)
+    name = path.name.lower()
+    parts = {part.lower() for part in path.parts}
+    return (
+        name.startswith(".env")
+        or name in PROTECTED_NAMES
+        or name.endswith(PROTECTED_SUFFIXES)
+        or bool(parts & PROTECTED_DIRS)
+    )
+
 
 class GitAccess:
     def __init__(self, repository: str | Path | None = None, approval_callback: ApprovalCallback | None = None):
@@ -86,9 +103,7 @@ class GitAccess:
             candidate = Path(value)
             if candidate.is_absolute() or ".." in candidate.parts or not candidate.parts:
                 raise PermissionError("Unsafe Git path.")
-            name = candidate.name.lower()
-            parts = {part.lower() for part in candidate.parts}
-            if name.startswith(".env") or name in {"id_rsa", "id_ed25519", "credentials.json", "service-account.json"} or name.endswith((".pem", ".key", ".p12", ".pfx")) or parts.intersection({"secrets", "credentials", "keys", ".git"}):
+            if is_protected_path(candidate):
                 raise PermissionError("Refusing to stage an environment or credential file.")
             resolved = (self.repository / candidate).resolve()
             if self.repository not in resolved.parents or not resolved.is_file():
@@ -104,12 +119,8 @@ class GitAccess:
         files = [item for item in staged.split("\0") if item]
         if not files:
             raise RuntimeError("There are no staged files to commit.")
-        protected_names = {"id_rsa", "id_ed25519", "credentials.json", "service-account.json"}
         for item in files:
-            path = Path(item)
-            name = path.name.lower()
-            parts = {part.lower() for part in path.parts}
-            if name.startswith(".env") or name in protected_names or name.endswith((".pem", ".key", ".p12", ".pfx")) or parts.intersection({"secrets", "credentials", "keys", ".git"}):
+            if is_protected_path(item):
                 raise PermissionError("Refusing to commit an environment or credential file.")
         self._authorize("git_commit", {"message": message, "staged_files": files})
         return self._run(["commit", "-m", message], timeout=120)
@@ -128,6 +139,7 @@ class GitAccess:
             name for name in changed.split("\0")
             if Path(name).suffix.lower() in {".py", ".md", ".yml", ".yaml"}
             and (self.repository / name).is_file()
+            and not is_protected_path(name)
         })
         if not files:
             raise RuntimeError("There are no code changes to publish.")

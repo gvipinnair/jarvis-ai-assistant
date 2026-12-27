@@ -36,17 +36,39 @@ See docs/CORE_ARCHITECTURE.md for the complete design.
 
 Use Python 3.12 and PowerShell.
 
-1. Clone the repository or fetch the feature/full-autonomy-core branch.
-2. Create or activate the existing virtual environment.
-3. Install dependencies:
+First time (clone the project and switch to this branch):
+
+   git clone https://github.com/gvipinnair/jarvis-ai-assistant.git
+   cd jarvis-ai-assistant
+   git checkout feature/jarvis-openultron-hybrid-upgrade
+
+Already cloned? Update the branch instead:
+
+   git fetch origin
+   git checkout feature/jarvis-openultron-hybrid-upgrade
+   git pull --ff-only
+
+Then set up and start JARVIS:
+
+1. Create the virtual environment (once):
+
+   py -3.12 -m venv .venv
+
+2. Install dependencies (again whenever requirements.txt changes):
 
    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-4. Create a .env file in the project root using .env.example.
-5. Add your Google AI Studio key to GEMINI_API_KEY. Never commit .env.
-6. Run:
+3. Create your private settings file (once), then open .env and set GEMINI_API_KEY. Never commit .env.
 
+   Copy-Item .env.example .env
+   notepad .env
+
+4. Run the tests, then start JARVIS:
+
+   .\.venv\Scripts\python.exe -m unittest discover -s tests -v
    .\.venv\Scripts\python.exe main.py
+
+If PowerShell refuses to run scripts, you do not need to activate the environment: the commands above call the environment's Python directly.
 
 ## Configuration
 
@@ -82,7 +104,7 @@ Run the standard-library core tests:
 
    .\.venv\Scripts\python.exe -m unittest discover -s tests -v
 
-GitHub Actions runs Python 3.12 syntax checks and core tests on the full-autonomy branch.
+GitHub Actions runs Python 3.12 syntax checks and the core tests on every push and pull request.
 
 ## Current limitations
 

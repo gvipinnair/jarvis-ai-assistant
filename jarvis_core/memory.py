@@ -18,6 +18,14 @@ def _utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+_STOPWORDS = frozenset(
+    "a an the and or but if of to in on at by for with from as is am are was were be been do does did "
+    "i me my mine we our you your he she it its they them their this that these those what which who "
+    "whom when where why how about any some can could would should will just please tell show remember "
+    "recall know have has had not no yes".split()
+)
+
+
 def _contains_secret(value: str) -> bool:
     patterns = (
         r"(?i)\b(password|passcode|pin|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token)\b",
@@ -100,22 +108,36 @@ class MemoryStore:
             return cur.rowcount == 1
 
     def recall(self, query: str = "", limit: int = 8) -> list[dict]:
+        """Best matches first. A memory matches if it contains any meaningful query word.
+
+        Matching every word at once (the old behaviour) returned nothing for natural
+        questions such as "what do I like to drink in the morning".
+        """
         limit = max(1, min(int(limit), 20))
-        terms = [t for t in re.findall(r"[\w'-]{2,}", str(query).lower())[:8]]
+        words = re.findall(r"[\w'-]{2,}", str(query).lower())
+        terms = list(dict.fromkeys(w for w in words if w not in _STOPWORDS))[:8]
         sql = "SELECT id, created_at, category, content, tags FROM memories"
         params: list[object] = []
-        if terms:
-            clauses = []
-            for term in terms:
-                clauses.append("(lower(content) LIKE ? OR lower(tags) LIKE ? OR lower(category) LIKE ?)")
-                pattern = f"%{term}%"
-                params.extend((pattern, pattern, pattern))
-            sql += " WHERE " + " AND ".join(clauses)
-        sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
-        params.append(limit)
+        if not terms:
+            sql += " ORDER BY created_at DESC, id DESC LIMIT ?"
+            params.append(limit)
+            with self._lock:
+                return [dict(row) for row in self._db.execute(sql, params).fetchall()]
+        clauses = []
+        for term in terms:
+            clauses.append("(lower(content) LIKE ? OR lower(tags) LIKE ? OR lower(category) LIKE ?)")
+            pattern = f"%{term}%"
+            params.extend((pattern, pattern, pattern))
+        sql += " WHERE " + " OR ".join(clauses) + " ORDER BY created_at DESC, id DESC LIMIT 500"
         with self._lock:
-            rows = self._db.execute(sql, params).fetchall()
-        return [dict(row) for row in rows]
+            rows = [dict(row) for row in self._db.execute(sql, params).fetchall()]
+
+        def score(row: dict) -> int:
+            haystack = f"{row['content']} {row['tags']} {row['category']}".lower()
+            return sum(term in haystack for term in terms)
+
+        # sorted() is stable, so equally good matches stay newest first.
+        return sorted(rows, key=score, reverse=True)[:limit]
 
     def log_turn(self, role: str, content: str) -> None:
         role = str(role).lower().strip()

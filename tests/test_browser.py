@@ -38,6 +38,24 @@ class BrowserTests(unittest.TestCase):
         self.assertIn("searched", result)
         self.assertIn("SomeNewService", opened.call_args.args[0])
 
+    def test_launcher_failures_still_fall_back_to_the_website(self):
+        import subprocess
+        failures = (
+            subprocess.CalledProcessError(1, "powershell"),
+            subprocess.TimeoutExpired("powershell", 30),
+            RuntimeError("Listing applications needs Windows."),
+            PermissionError("denied"),
+        )
+        for failure in failures:
+            with self.subTest(failure=type(failure).__name__):
+                controller = ScreenController()
+                with mock.patch("app_launcher.launch", side_effect=failure), \
+                        mock.patch.object(browser, "open_tab", return_value=True) as opened, \
+                        mock.patch.object(controller, "show_browser"):
+                    result = controller.open_app("Instagram")
+                self.assertIn("website", result)
+                opened.assert_called_once_with("https://www.instagram.com/")
+
     def play(self, title):
         desktop = mock.MagicMock()
         controller = ScreenController()

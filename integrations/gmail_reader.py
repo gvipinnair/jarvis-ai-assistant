@@ -62,14 +62,23 @@ class GmailReader:
             )
 
         if credentials and credentials.expired and credentials.refresh_token:
-            credentials.refresh(Request())
-        elif not credentials or not credentials.valid:
+            try:
+                credentials.refresh(Request())
+            except Exception:
+                # A revoked or expired refresh token: ask the user to sign in again
+                # instead of failing every Gmail request until the token file is deleted.
+                credentials = None
+        if not credentials or not credentials.valid:
             flow = InstalledAppFlow.from_client_secrets_file(
                 str(self.credentials_file), [GMAIL_READONLY_SCOPE]
             )
             credentials = flow.run_local_server(port=0, open_browser=True)
 
         self.token_file.write_text(credentials.to_json(), encoding="utf-8")
+        try:
+            os.chmod(self.token_file, 0o600)  # keep the token private where the OS supports it
+        except OSError:
+            pass
         self._service = build("gmail", "v1", credentials=credentials, cache_discovery=False)
         return self._service
 

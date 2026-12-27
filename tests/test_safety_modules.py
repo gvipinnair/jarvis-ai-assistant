@@ -77,6 +77,46 @@ class SafetyModuleTests(unittest.TestCase):
                 with self.assertRaises(PermissionError):
                     allowed.edit_file(locked, "a", "b")
 
+    def test_locked_files_include_accessibility_adapter_and_ci(self):
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, ".git").mkdir()
+            repair = SelfRepair(folder, lambda action, details: True)
+            for locked in ("desktop_accessibility.py", ".github/workflows/core-tests.yml", "./.GitHub/x.yml"):
+                with self.assertRaises(PermissionError):
+                    repair.create_file(locked, "x = 1\n") if locked.endswith(".yml") else repair.edit_file(locked, "a", "b")
+
+    def test_patches_in_the_same_second_roll_back_with_the_reported_id(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=root, check=True, capture_output=True, text=True).stdout
+            git("init")
+            git("config", "user.email", "t@example.com")
+            git("config", "user.name", "t")
+            source = root / "sample.py"
+            source.write_text("VALUE = 1\n", encoding="utf-8")
+            git("add", ".")
+            git("commit", "-m", "start")
+            patches = []
+            for old, new in ((1, 2), (2, 3)):
+                source.write_text(f"VALUE = {new}\n", encoding="utf-8")
+                patches.append(git("diff"))
+                source.write_text(f"VALUE = {old}\n", encoding="utf-8")
+                git("checkout", "--", "sample.py")
+                source.write_text("VALUE = 1\n", encoding="utf-8")
+            # The second diff was made against VALUE = 1, so rebuild it against VALUE = 2.
+            patches[1] = patches[0].replace("-VALUE = 1", "-VALUE = 2").replace("+VALUE = 2", "+VALUE = 3")
+            repair = SelfRepair(root, lambda action, details: True)
+            first = repair.apply_patch(patches[0])
+            second = repair.apply_patch(patches[1])
+            self.assertNotEqual(first, second)
+            self.assertEqual(source.read_text(encoding="utf-8"), "VALUE = 3\n")
+            repair.rollback(second)  # the exact value apply_patch returned
+            self.assertEqual(source.read_text(encoding="utf-8"), "VALUE = 2\n")
+            repair.rollback(first)
+            self.assertEqual(source.read_text(encoding="utf-8"), "VALUE = 1\n")
+
     def test_self_repair_rejects_path_traversal(self):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, ".git").mkdir()
