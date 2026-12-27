@@ -305,7 +305,7 @@ class RealtimeVoiceWorker(QObject):
         input_stream = output_stream = None
         screen_tools = ScreenController(approval_callback=self._gate.authorize)
         from desktop_accessibility import WindowsAccessibility
-        accessibility_tools = WindowsAccessibility()
+        accessibility_tools = WindowsAccessibility(approval_callback=self._gate.authorize)
         git_tools = GitAccess(approval_callback=self._gate.authorize)
         repair_tools = SelfRepair(approval_callback=self._gate.authorize)
         memory_store = MemoryStore()
