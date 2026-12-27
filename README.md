@@ -68,6 +68,10 @@ Then set up and start JARVIS:
    .\.venv\Scripts\python.exe -m unittest discover -s tests -v
    .\.venv\Scripts\python.exe main.py
 
+The first start downloads the local wake-word model (a few MB, needs internet). To fetch it yourself:
+
+   .\.venv\Scripts\python.exe -c "import openwakeword.utils as u; u.download_models()"
+
 If PowerShell refuses to run scripts, you do not need to activate the environment: the commands above call the environment's Python directly.
 
 ## Configuration

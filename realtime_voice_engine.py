@@ -564,11 +564,23 @@ class RealtimeVoiceWorker(QObject):
             self._stage = "loading wake-word model"
             print("[JARVIS] Loading local Hey Jarvis wake-word model...")
             self.status_changed.emit("LOADING LOCAL WAKE-WORD MODEL")
-            wake_model = await asyncio.to_thread(
-                WakeWordModel,
-                wakeword_models=["hey_jarvis"],
-                inference_framework="onnx",
-            )
+            def load_wake_model():
+                try:
+                    return WakeWordModel(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+                except Exception as first_error:
+                    # The pip package ships without its model files; fetch them once.
+                    print(f"[JARVIS] Wake-word model missing ({type(first_error).__name__}); downloading it once...")
+                    try:
+                        import openwakeword.utils
+                        openwakeword.utils.download_models(["hey_jarvis"])
+                    except Exception as download_error:
+                        raise RuntimeError(
+                            "Could not download the wake-word model. Check your internet connection, or run: "
+                            ".\\.venv\\Scripts\\python.exe -c \"import openwakeword.utils as u; u.download_models()\""
+                        ) from download_error
+                    return WakeWordModel(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+
+            wake_model = await asyncio.to_thread(load_wake_model)
             self._stage = f"opening microphone device {self.device_index}"
             print(f"[JARVIS] Opening microphone device {self.device_index}...")
             input_stream = await asyncio.to_thread(
