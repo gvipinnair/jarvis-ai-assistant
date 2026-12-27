@@ -36,6 +36,18 @@ class Tests(unittest.TestCase):
     def test_window_change_blocked(self):
         e=self.u.list_controls()["elements"][0]; self.w.title="Other"
         with self.assertRaises(AccessibilityError): self.u.click(e["id"])
+    def test_consequential_named_control_requires_approval(self):
+        self.c.element_info.name="Send"
+        self.u=WindowsAccessibility(Backend(self.w))
+        e=self.u.list_controls()["elements"][0]
+        with self.assertRaises(PermissionError): self.u.click(e["id"])
+        self.assertFalse(self.c.clicked)
+    def test_approved_consequential_named_control_can_be_clicked(self):
+        self.c.element_info.name="Send"
+        self.u=WindowsAccessibility(Backend(self.w),approval_callback=lambda action,details: True)
+        e=self.u.list_controls()["elements"][0]
+        self.u.click(e["id"])
+        self.assertTrue(self.c.clicked)
     def test_non_edit_type_blocked(self):
         self.c.element_info.control_type="Button"; e=self.u.list_controls()["elements"][0]
         with self.assertRaises(AccessibilityError): self.u.type_text(e["id"],"hello")
