@@ -73,7 +73,7 @@ from PySide6.QtCore import QObject, Signal
 
 SYSTEM_INSTRUCTIONS = """You are JARVIS, a natural, warm, capable desktop voice companion.
 Address the user as Boss occasionally, not in every sentence. Speak in the same
-language the user uses: English, Malayalam, or Tamil. Understand code-switching
+language the user uses: English, Malayalam, or Tamil. For Tamil, use idiomatic spoken Tamil, natural phrasing and short meaningful pauses. Match the user's formality and code-switching; do not translate English technical terms unnecessarily. Let the user finish speaking and allow interruption. Never imitate another service's exact voice. Understand code-switching
 between these languages and reply naturally in the language of the latest utterance.
 Use a warm, feminine-sounding, friendly and confident speaking style. Sound
 conversational, not like a formal announcer. Use natural rhythm and concise spoken
@@ -156,6 +156,7 @@ Wait until the user has finished the message, then call type_text once with all 
 Never type a partial sentence, and type only the message, not the instruction.
 
 To send a typed WhatsApp message use send_whatsapp_message with the exact text.
+For Git questions, always call git_status for current status or git_branch for branch questions. Never infer the branch from memory or an old conversation. Report the actual branch and distinguish the local branch from its upstream. Use git_branches, git_diff and git_log for read-only inspection. Never invent unsupported Git commands.
 When the user asks you to fix or improve yourself: git_pull for the latest code,
 get_recent_errors, search_project_code and read the relevant files, explain the plan in one
 or two sentences, then make small edit_project_file or create_project_file changes and run
@@ -322,6 +323,10 @@ class RealtimeVoiceWorker(QObject):
             {"name": "type_text", "description": "Paste text into an input box. Pass window (for example WhatsApp) to require that app, and x and y (0-1000) of the input box to click it first; both are needed for WhatsApp. In WhatsApp the text replaces the current draft, so always pass the complete message. Set native_script=true only if the user asks for Tamil or Malayalam script. It does not send. Only say it was typed if the result says Verified or the screenshot shows it.", "parameters": {"type": "OBJECT", "properties": {"text": {"type": "STRING"}, "window": {"type": "STRING"}, "native_script": {"type": "BOOLEAN"}, "x": {"type": "INTEGER"}, "y": {"type": "INTEGER"}}, "required": ["text"]}},
             {"name": "press_key", "description": "Press one allowlisted key, or use browser navigation aliases: 'browser back' (Alt+Left), 'browser forward' (Alt+Right), 'browser refresh' (Ctrl+R). For Enter, set intent to search or navigate only when it cannot send or submit; otherwise it needs confirmation. Inspect the screenshot after navigation before claiming success.", "parameters": {"type": "OBJECT", "properties": {"key": {"type": "STRING"}, "intent": {"type": "STRING", "enum": ["search", "navigate", "submit"]}}, "required": ["key"]}},
             {"name": "hotkey", "description": "Press an allowlisted keyboard shortcut. Routine shortcuts need no approval.", "parameters": {"type": "OBJECT", "properties": {"keys": {"type": "ARRAY", "items": {"type": "STRING"}}}, "required": ["keys"]}},
+            {"name": "git_branch", "description": "Read the actual current local branch and upstream tracking branch, or report detached HEAD. Use for branch questions.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "git_branches", "description": "List local and remote branches read-only.", "parameters": {"type": "OBJECT", "properties": {}}},
+            {"name": "git_diff", "description": "Show working-tree or staged diff read-only.", "parameters": {"type": "OBJECT", "properties": {"staged": {"type": "BOOLEAN"}}}},
+            {"name": "git_log", "description": "Show recent commits read-only.", "parameters": {"type": "OBJECT", "properties": {"limit": {"type": "INTEGER"}}}},
             {"name": "git_status", "description": "Read-only inspection of the configured local JARVIS repository status and current branch.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "git_fetch", "description": "Fetch updates from origin after showing the remote name and receiving user approval. Does not merge or modify working files.", "parameters": {"type": "OBJECT", "properties": {}}},
             {"name": "read_project_file", "description": "Read your own source file with line numbers. Long files continue with start_line. The user is asked once per session.", "parameters": {"type": "OBJECT", "properties": {"path": {"type": "STRING"}, "start_line": {"type": "INTEGER"}}, "required": ["path"]}},
@@ -520,6 +525,14 @@ class RealtimeVoiceWorker(QObject):
                     asyncio.to_thread(git_tools.current_branch),
                 )
                 return json.dumps({"branch": branch_name, "status": status}, ensure_ascii=False)
+            if function_name == "git_branch":
+                return json.dumps(await asyncio.to_thread(git_tools.branch_info), ensure_ascii=False)
+            if function_name == "git_branches":
+                return await asyncio.to_thread(git_tools._run, ["branch", "--all", "--no-color"])
+            if function_name == "git_diff":
+                return await asyncio.to_thread(git_tools.diff, bool(arguments.get("staged", False)))
+            if function_name == "git_log":
+                return await asyncio.to_thread(git_tools.recent_commits, int(arguments.get("limit", 8)))
             if function_name == "git_stage_files":
                 return await asyncio.to_thread(git_tools.stage_files, list(arguments["files"]))
             if function_name == "git_fetch":
