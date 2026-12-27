@@ -4,10 +4,12 @@ on:
   push:
     branches:
       - feature/full-autonomy-core
+      - feature/jarvis-openultron-hybrid-upgrade
   pull_request:
     branches:
       - feature/gemini-live
       - feature/natural-conversation
+      - feature/jarvis-openultron-hybrid-upgrade
 
 jobs:
   core-tests:
