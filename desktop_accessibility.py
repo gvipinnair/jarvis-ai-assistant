@@ -15,8 +15,9 @@ class ElementSnapshot:
 
 class WindowsAccessibility:
     """Observe and operate named controls; IDs expire after every action."""
-    def __init__(self, backend=None, max_elements=250):
+    def __init__(self, backend=None, max_elements=250, approval_callback=None):
         self._backend, self.max_elements, self._snapshot = backend, max(1, min(int(max_elements), 500)), None
+        self._approval_callback = approval_callback
 
     def _desktop(self):
         if os.name != "nt" and self._backend is None:
@@ -89,6 +90,13 @@ class WindowsAccessibility:
 
     def click(self, element_id):
         ctl,item=self._resolve(element_id)
+        import re
+        risky = re.search(r"\b(send|submit|delete|remove|purchase|buy|pay|checkout|transfer|publish|post|confirm)\b", item["name"], re.I)
+        if risky:
+            if self._approval_callback is None or self._approval_callback(
+                "click_consequential_control", {"control": item["name"], "window": self._snapshot.window_title}
+            ) is not True:
+                raise PermissionError(f"Explicit approval is required to activate {item['name']!r}.")
         try: ctl.click_input()
         except Exception as exc: raise AccessibilityError(f"Click failed: {type(exc).__name__}: {exc}") from exc
         self._snapshot=None
