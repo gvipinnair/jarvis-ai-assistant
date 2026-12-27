@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import subprocess
 import os
+import sys
 from pathlib import Path
 from typing import Callable
 
@@ -112,6 +113,35 @@ class GitAccess:
                 raise PermissionError("Refusing to commit an environment or credential file.")
         self._authorize("git_commit", {"message": message, "staged_files": files})
         return self._run(["commit", "-m", message], timeout=120)
+
+    def publish(self, message: str, remote: str = "origin") -> str:
+        """Test, commit and push the changed source files after a single approval."""
+        if not message.strip() or len(message) > 160:
+            raise ValueError("Commit message must be 1\u2013160 characters.")
+        if remote not in self.remote_names():
+            raise ValueError("Unknown Git remote.")
+        branch = self.current_branch()
+        if not branch:
+            raise RuntimeError("Detached HEAD: refusing to push.")
+        changed = self._run(["ls-files", "-z", "--modified", "--others", "--exclude-standard"])
+        files = sorted({
+            name for name in changed.split("\0")
+            if Path(name).suffix.lower() in {".py", ".md", ".yml", ".yaml"}
+            and (self.repository / name).is_file()
+        })
+        if not files:
+            raise RuntimeError("There are no code changes to publish.")
+        self._authorize("publish_code_to_github", {"branch": branch, "message": message, "files": files})
+        tests = subprocess.run(
+            [sys.executable, "-m", "unittest", "discover", "-s", "tests"],
+            cwd=self.repository, capture_output=True, text=True, timeout=300, check=False,
+        )
+        if tests.returncode:
+            raise RuntimeError(f"Nothing was pushed because the tests failed: {tests.stderr[-1500:]}")
+        self._run(["add", "--", *files], timeout=60)
+        self._run(["commit", "-m", message, "--", *files], timeout=120)
+        self._run(["push", remote, branch], timeout=180)
+        return f"Tested, committed and pushed {len(files)} file(s) to {branch}."
 
     def push_current_branch(self, remote: str = "origin") -> str:
         if remote not in self.remote_names():

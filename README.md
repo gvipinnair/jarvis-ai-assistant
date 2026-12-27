@@ -1,68 +1,93 @@
-# JARVIS AI Assistant
+# JARVIS — Personal AI Assistant
 
-A Windows desktop voice companion built with PySide6, Faster-Whisper, Windows SAPI and the OpenAI API.
+A Windows desktop personal assistant built around Gemini Live speech-to-speech, a floating 3D Arc Reactor, local memory, reminders, and guarded desktop automation.
 
 ## Experience
 
-- Small transparent, always-on-top floating arc-reactor companion; no full-screen dashboard.
-- Drag the reactor with the left mouse button; double-click to start/stop listening; right-click for options.
-- First launch: blue energy particles converge and assemble the reactor. The first-launch state is stored in Windows settings.
-- Thinking: the reactor rotates. Speaking: animated cyan/ice-blue light rings pulse around it. Listening: a subtle cyan halo.
-- Uses the supplied original artwork at `assets/arc_reactor.png`. Keep that exact image there; do not redraw or replace it.
-- Wake phrase: **Jarvis** or **Hey Jarvis**.
-- English, Tamil and Malayalam transcription using Faster-Whisper automatic language detection.
-- OpenAI-powered conversational responses, with short in-session conversation history.
-- Windows SAPI speech output; it prefers an installed female voice when available.
-- Five-minute inactivity sleep; the listener continues waiting for the wake phrase.
+- Floating, draggable, always-on-top 3D Arc Reactor. It is not a full-screen dashboard.
+- Local "Hey Jarvis" wake-word detection. Standby microphone audio is processed locally; microphone audio is sent to Gemini only after wake activation.
+- Natural, continuous English, Malayalam, and Tamil conversations with the Gemini Live voice engine.
+- Female-sounding Gemini voice (Aoede by default).
+- Local SQLite memory for user-approved facts and recent conversation context.
+- Local reminders with timezone-aware due times and proactive spoken alerts while JARVIS is awake and idle.
+- Google Search grounding for current news, weather, sports, prices, and other time-sensitive research. Read-only search does not require desktop permission.
+- Installed-app lookup with official-website fallback for common services (including Instagram), and Google Search fallback for unknown app names.
+- Windows sign-in startup registration (disable with `JARVIS_AUTO_START=0`).
+- Five minutes of inactivity returns the voice session to local wake-word standby; the listener stays running. Saying “Jarvis, sleep” hides the reactor without stopping the listener.
+- General coding workflow through the desktop editor: create/edit supported language and configuration files in the requested location, then verify the saved result.
+- Screenshots, clicking, typing and navigation run without prompts; each action is followed by a screenshot so JARVIS can check the result.
+- Spoken confirmation (English, Malayalam or Tamil) is required for consequential clicks, Enter where it may send or execute, typing into a terminal, forgetting a memory, Git writes, code patches and rollback.
+- Retry and action limits stop runaway loops; dropped Gemini sessions reconnect.
+- Unknown tools and unsupported high-impact actions are blocked by default.
+
+## Full-autonomy architecture
+
+See docs/CORE_ARCHITECTURE.md for the complete design.
+
+- Conversation layer: Gemini Live voice and wake-word gating.
+- Memory layer: local SQLite facts and recent conversation history.
+- Planner/policy layer: read-only, routine, confirmation-required, and blocked action levels.
+- Action layer: Windows desktop, browser, Git, and self-repair adapters.
+- Task layer: local reminders and proactive delivery.
+- Gmail read-only OAuth: list important inbox messages and read a selected message when requested. JARVIS cannot send, delete, archive, or modify email.
+- WhatsApp reading/navigation remains a planned integration. Sending emails or messages will require confirmation of the exact recipient and content.
 
 ## Windows setup
 
-Use Python 3.12.
+Use Python 3.12 and PowerShell.
 
-1. Pull the `feature/natural-conversation` branch and activate your existing virtual environment:
+1. Clone the repository or fetch the feature/full-autonomy-core branch.
+2. Create or activate the existing virtual environment.
+3. Install dependencies:
 
-   ```powershell
-   git pull origin feature/natural-conversation
-   .\.venv\Scripts\Activate.ps1
-   ```
+   .\.venv\Scripts\python.exe -m pip install -r requirements.txt
 
-2. Install dependencies:
+4. Create a .env file in the project root using .env.example.
+5. Add your Google AI Studio key to GEMINI_API_KEY. Never commit .env.
+6. Run:
 
-   ```powershell
-   python -m pip install --upgrade pip
-   pip install -r requirements.txt
-   ```
-
-3. Put the approved high-resolution reactor image at `assets\arc_reactor.png` (create the `assets` folder if needed).
-4. Create or update `.env`:
-
-   ```powershell
-   Copy-Item .env.example .env -ErrorAction SilentlyContinue
-   notepad .env
-   ```
-
-   Set `OPENAI_API_KEY` to your OpenAI API key. API usage is billed separately from a ChatGPT subscription. Never commit `.env`.
-
-5. Run:
-
-   ```powershell
-   python main.py
-   ```
-
-JARVIS starts the voice listener automatically. Say **Hey Jarvis**. Double-click the floating reactor to stop or restart listening. Right-click it to exit.
+   .\.venv\Scripts\python.exe main.py
 
 ## Configuration
 
-- `OPENAI_MODEL`: OpenAI model ID. Default: `gpt-4.1-mini`.
-- `JARVIS_MIC_DEVICE`: Windows microphone device index. Default: `1`.
-- `WHISPER_MODEL`: Whisper model size. Default: `base`.
-- `WHISPER_DEVICE`: `cpu` by default; `cuda` only with a compatible CUDA setup.
-- `JARVIS_IDLE_SLEEP_SECONDS`: inactivity timeout. Default: `300`.
+- GEMINI_API_KEY: required Google AI Studio key.
+- GEMINI_LIVE_MODEL: Gemini Live model available to your API project.
+- JARVIS_LIVE_VOICE: defaults to Aoede.
+- JARVIS_MIC_DEVICE: tested microphone device index, default 1.
+- JARVIS_SPEAKER_DEVICE: tested speaker device index, default 3.
+- JARVIS_WAKE_THRESHOLD: local wake-word threshold, default 0.25. Lower values improve wake sensitivity but may increase false activations.
+- JARVIS_IDLE_SLEEP_SECONDS: inactivity timeout before returning to local wake-word standby, default 300 seconds. It does not stop the wake-word listener.
+
+## Local data and privacy
+
+- JARVIS stores saved memories, conversation transcripts, and reminders in
+  %LOCALAPPDATA%/JARVIS/memory.sqlite3.
+- Saved facts and a short recent-conversation window are added to the Gemini Live
+  session context to support continuity. Credential-like phrases are redacted from
+  conversation history, and explicit memory saves reject passwords, keys, and tokens.
+- Standby audio is not sent to Gemini; the local wake-word detector runs on-device.
+- While JARVIS works on a desktop task, screenshots are sent to Gemini without asking. Close private windows first.
+- To clear local memory, close JARVIS and remove the local memory.sqlite3 file.
+
+## Optional Gmail setup
+
+1. In Google Cloud Console, enable the Gmail API and create an OAuth client ID for a Desktop app.
+2. Download the client JSON and save it as credentials.json in the project root (or set JARVIS_GMAIL_CREDENTIALS to its path).
+3. Keep that file private; Git ignores it. On the first request to check Gmail, JARVIS opens Google's consent page for the Gmail read-only scope.
+4. The refresh token is stored locally under %LOCALAPPDATA%/JARVIS/auth. JARVIS only lists important inbox messages and reads a selected message when asked; it cannot send or modify mail.
+
+## Development and tests
+
+Run the standard-library core tests:
+
+   .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+
+GitHub Actions runs Python 3.12 syntax checks and core tests on the full-autonomy branch.
 
 ## Current limitations
 
-- The original artwork is loaded from `assets/arc_reactor.png`; it must be copied there on your PC. The source branch does not contain that binary asset yet.
-- Thinking rotation currently rotates the complete reactor artwork. Independently rotating mechanical rings requires layered artwork (separate ring layers) while preserving the approved design.
-- Gmail, WhatsApp and general Windows screen control are not connected yet. They should be added as permission-aware tools; sending messages or performing consequential actions should require confirmation.
-- The listener pauses capture during SAPI speech. Full-duplex interruption/barge-in needs separate audio capture and echo handling.
-- Sleep mode still uses Whisper to detect the wake phrase, so it is not a low-power wake-word implementation.
+- The Gmail API reads only the one connected account; other accounts are read through the browser.
+- WhatsApp conversation reading and navigation are not yet implemented.
+- Proactive reminders are delivered while JARVIS is awake and idle; a Windows background notification service is planned.
+- Website fallback, coding workflows, and visual control still depend on the model correctly interpreting the current screenshot; always verify consequential actions.
+- Windows microphone, speaker, screen capture, and app launching must be validated on the target PC.
